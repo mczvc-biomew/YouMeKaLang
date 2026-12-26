@@ -52,12 +52,66 @@ final class JavaInterop {
     Object[] converted = convertArguments(method.getParameterTypes(), method.isVarArgs(), args, interpreter);
     if (converted == null) throw new IllegalArgumentException("Arguments do not match " + method);
     try {
-      return wrap(method.invoke(receiver, converted));
+      Method invocable = findPublicMethod(method, receiver);
+      return wrap(invocable.invoke(receiver, converted));
     } catch (InvocationTargetException e) {
       throw propagate("Java method failed: " + method.getDeclaringClass().getName() + "." + method.getName(), e.getCause());
     } catch (ReflectiveOperationException | IllegalArgumentException e) {
       throw new RuntimeException("Cannot invoke Java method " + method, e);
     }
+  }
+
+  /**
+   * Methods returned by getMethods() on direct NIO buffers can be declared
+   * by package-private JDK implementation classes (for example
+   * java.nio.DirectFloatBufferU). Invoking those Method objects fails with
+   * IllegalAccessException on modular JDKs even though the corresponding
+   * Buffer/FloatBuffer API is public. Resolve the same signature on a public
+   * superclass or interface before invoking it.
+   */
+  private static Method findPublicMethod(Method original, Object receiver)
+      throws NoSuchMethodException {
+    if (Modifier.isPublic(original.getDeclaringClass().getModifiers())) return original;
+
+    Class<?> type = receiver == null ? original.getDeclaringClass() : receiver.getClass();
+    while (type != null) {
+      if (Modifier.isPublic(type.getModifiers())) {
+        try {
+          Method candidate = type.getDeclaredMethod(original.getName(), original.getParameterTypes());
+          if (Modifier.isPublic(candidate.getModifiers())
+              && Modifier.isPublic(candidate.getDeclaringClass().getModifiers())) {
+            return candidate;
+          }
+        } catch (NoSuchMethodException ignored) {
+          // Continue through public interfaces and superclasses.
+        }
+      }
+
+      for (Class<?> iface : type.getInterfaces()) {
+        Method candidate = findPublicInterfaceMethod(iface, original);
+        if (candidate != null) return candidate;
+      }
+      type = type.getSuperclass();
+    }
+
+    // Preserve the original diagnostic when no public declaration exists.
+    throw new NoSuchMethodException("No accessible public declaration for " + original);
+  }
+
+  private static Method findPublicInterfaceMethod(Class<?> iface, Method original) {
+    if (Modifier.isPublic(iface.getModifiers())) {
+      try {
+        Method candidate = iface.getMethod(original.getName(), original.getParameterTypes());
+        if (Modifier.isPublic(candidate.getDeclaringClass().getModifiers())) return candidate;
+      } catch (NoSuchMethodException ignored) {
+        // Search parent interfaces below.
+      }
+    }
+    for (Class<?> parent : iface.getInterfaces()) {
+      Method candidate = findPublicInterfaceMethod(parent, original);
+      if (candidate != null) return candidate;
+    }
+    return null;
   }
 
   static Object construct(Constructor<?> constructor, List<Object> args, Interpreter interpreter) {
