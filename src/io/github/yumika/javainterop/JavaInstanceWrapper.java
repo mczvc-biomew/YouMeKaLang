@@ -10,39 +10,39 @@ public class JavaInstanceWrapper {
     this.instance = instance;
   }
 
-  public Object get(String name) {
-    try {
-//      Method method = instance.getClass().getMethod(name);
-//      return new JavaInstanceMethod(instance, name);
-      Method[] methods = instance.getClass().getMethods();
-      List<Method> matching = new ArrayList<>();
+  public Object getInstance() {
+    return instance;
+  }
 
-      for (Method method : methods) {
-        if (method.getName().equals(name)) {
-          matching.add(method);
-        }
-      }
-      if (matching.isEmpty()) {
-        throw new NoSuchMethodException("No suitable method found for name: " + name);
-//        throw new RuntimeException("No matching method found for: " + name);
-      }
-      return new JavaInstanceMethod(instance, matching);
-    } catch (NoSuchMethodException e) {
-      try {
-        Field field = instance.getClass().getField(name);
-        return field.get(instance);
-      } catch (Exception ex) {
-        throw new RuntimeException("No such member: " + name);
-      }
+  public Object get(String name) {
+    List<Method> matching = new ArrayList<>();
+    for (Method method : instance.getClass().getMethods()) {
+      if (method.getName().equals(name)) matching.add(method);
+    }
+    if (!matching.isEmpty()) return new JavaInstanceMethod(instance, matching);
+
+    try {
+      Field field = instance.getClass().getField(name);
+      return JavaInterop.wrap(field.get(instance));
+    } catch (NoSuchFieldException e) {
+      throw new RuntimeException("No such Java member: " + instance.getClass().getName() + "." + name);
+    } catch (IllegalAccessException e) {
+      throw new RuntimeException("Cannot access Java member: " + name, e);
     }
   }
 
   public void set(String name, Object value) {
     try {
       Field field = instance.getClass().getField(name);
-      field.set(instance, value);
-    } catch (Exception ex) {
-      throw new RuntimeException("Cannot set member: " + name);
+      Object converted = JavaInterop.convertFieldValue(value, field.getType());
+      if (converted == JavaInterop.noMatch()) {
+        throw new IllegalArgumentException("Value is incompatible with field type " + field.getType().getName());
+      }
+      field.set(instance, converted);
+    } catch (NoSuchFieldException e) {
+      throw new RuntimeException("No such Java field: " + instance.getClass().getName() + "." + name);
+    } catch (IllegalAccessException e) {
+      throw new RuntimeException("Cannot set Java field: " + name, e);
     }
   }
 
