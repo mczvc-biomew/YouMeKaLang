@@ -10,11 +10,10 @@ public class GeneratorFrame {
   private int stmtIndex = 0;
   private boolean isDone = false;
 
-  public GeneratorFrame(Stmt.Function declaration, Environment closure) {
+  public GeneratorFrame(Interpreter parent, Stmt.Function declaration, Environment closure) {
     this.stmts = declaration.body;
     this.closure = new Environment(closure);
-    this.interpreter = new Interpreter();
-    this.interpreter.environment = this.closure;
+    this.interpreter = new Interpreter(parent, this.closure);
   }
 
   public Object resume() {
@@ -25,9 +24,19 @@ public class GeneratorFrame {
         stmtIndex++;
       }
       isDone = true;
+      interpreter.runDefers(closure);
       throw new GeneratorInterpreter.GeneratorComplete();
     } catch (GeneratorInterpreter.YieldException y) {
+      if (!interpreter.isExecutionPaused()) stmtIndex++;
       return y.value;
+    } catch (RuntimeException error) {
+      isDone = true;
+      try {
+        interpreter.runDefers(closure);
+      } catch (RuntimeException cleanupError) {
+        error.addSuppressed(cleanupError);
+      }
+      throw error;
     }
   }
 }
