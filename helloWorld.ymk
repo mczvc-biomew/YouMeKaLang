@@ -179,6 +179,7 @@ fun callCaller() {
 callCaller();
 print "fun () { return 42; }";
 print (fun () { return 42; })();
+print (fun () { var b = "a"; print b; return b; })();
 
 fun memoize(fn) {
     var cache = {};
@@ -369,3 +370,54 @@ print `noReturn = ${noReturn}`;
 print !true == not true;
 
 print "\nEnd of program.";
+
+// Regression test: assignment to a captured variable.
+//
+// Without the lexical-distance fix, the assignment can target the
+// global environment instead of the enclosing function environment.
+print "# Captured variable assignment regression";
+
+fun testCapturedAssignment() {
+    var captured = "before";
+
+    fun updateCaptured() {
+        captured = "after";
+        print "Inside closure: " + captured;
+    }
+
+    updateCaptured();
+    print "In enclosing function: " + captured;
+}
+
+testCapturedAssignment();
+
+// The buggy implementation may accidentally create this global binding.
+// If it does, this prints "after", even though the captured local stayed
+// "before" inside both functions.
+// print "At global scope: " + captured;
+
+fun test() {
+    var x = 1;
+    x = 2;
+    print x;
+}
+
+test();
+
+fun outer() {
+    var value = "outer";
+
+    fun inner() {
+        var value = "inner";
+        value = "updated";
+        print value;
+    }
+
+    inner();
+    print value;
+}
+outer();
+
+var i = 1;
+i = i + 1;
+print i;
