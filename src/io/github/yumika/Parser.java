@@ -94,6 +94,8 @@ class Parser {
   }
 
   private Stmt statement() {
+    if (match(DEFER)) return new Stmt.Defer(statement());
+
     if (match(IMPORT)) return importStatement();
 
     if (match(FOR)) return forStatement();
