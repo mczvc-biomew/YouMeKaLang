@@ -26,7 +26,7 @@ public class YmkGenerator implements YmkCallable {
       Object value = i < arguments.size() ? arguments.get(i) : null;
       generatorEnv.define(param.lexeme, value);
     }
-    GeneratorFrame frame = new GeneratorFrame(declaration, generatorEnv);
+    GeneratorFrame frame = new GeneratorFrame(interpreter, declaration, generatorEnv);
     return new BoundGenerator(frame);
   }
 
@@ -75,6 +75,14 @@ public class YmkGenerator implements YmkCallable {
     @Override
     public Void visitYieldExpr(Expr.Yield expr) {
       throw new GeneratorDetectedException();
+    }
+
+    @Override
+    public Void visitDeferStmt(Stmt.Defer stmt) {
+      // A yield inside a deferred body is not supported: cleanup must be
+      // synchronous when its scope exits.
+      stmt.statement.accept(this);
+      return null;
     }
 
     @Override
