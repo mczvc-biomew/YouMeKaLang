@@ -61,10 +61,12 @@ To create an expressive, extensible, and versatile programming language that bri
 * Add LWJGL support!!
 
 ## How to use:
-### Download [YMK-0.0.8rc3](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.8rc3/YMK-0.0.8rc3.jar)
+### Download [YMK-0.0.9rc1](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YMK-0.0.9rc1.jar)
 
 > execute
 > ``java -jar <name-of-ymk-executable> <source-file.ymk>``
+
+> for example ``java -Dorg.lwjgl.util.Debug=true -Dymk.classpath=gfx/Java/lwjgl-release-3.3.6-custom -jar YMK-0.0.9rc1.jar lwjgl-window.ymk``
 
 ## Examples:
 > See [helloWorld](./helloWorld.ymk)
