@@ -52,12 +52,51 @@ final class JavaInterop {
     Object[] converted = convertArguments(method.getParameterTypes(), method.isVarArgs(), args, interpreter);
     if (converted == null) throw new IllegalArgumentException("Arguments do not match " + method);
     try {
-      return wrap(method.invoke(receiver, converted));
+      Method invocable = publicApiMethod(method);
+      return wrap(invocable.invoke(receiver, converted));
     } catch (InvocationTargetException e) {
       throw propagate("Java method failed: " + method.getDeclaringClass().getName() + "." + method.getName(), e.getCause());
     } catch (ReflectiveOperationException | IllegalArgumentException e) {
       throw new RuntimeException("Cannot invoke Java method " + method, e);
     }
+  }
+
+  /** Resolve a public API declaration for methods surfaced by package-private JDK implementations. */
+  private static Method publicApiMethod(Method method) throws NoSuchMethodException {
+    Class<?> declaring = method.getDeclaringClass();
+    if (Modifier.isPublic(declaring.getModifiers())) return method;
+    Method accessible = findPublicMethod(declaring, method.getName(), method.getParameterTypes());
+    if (accessible != null) return accessible;
+    throw new NoSuchMethodException("No public API declaration for " + method);
+  }
+
+  private static Method findPublicMethod(Class<?> type, String name, Class<?>[] parameterTypes) {
+    if (type == null) return null;
+    for (Class<?> iface : type.getInterfaces()) {
+      Method found = findPublicMethod(iface, name, parameterTypes);
+      if (found != null) return found;
+    }
+    Class<?> parent = type.getSuperclass();
+    if (parent != null) {
+      if (Modifier.isPublic(parent.getModifiers())) {
+        try {
+          Method candidate = parent.getMethod(name, parameterTypes);
+          if (Modifier.isPublic(candidate.getDeclaringClass().getModifiers())) return candidate;
+        } catch (NoSuchMethodException ignored) {
+          // Keep searching for a public declaration.
+        }
+      }
+      Method found = findPublicMethod(parent, name, parameterTypes);
+      if (found != null) return found;
+    }
+    if (Modifier.isPublic(type.getModifiers())) {
+      try {
+        return type.getMethod(name, parameterTypes);
+      } catch (NoSuchMethodException ignored) {
+        return null;
+      }
+    }
+    return null;
   }
 
   static Object construct(Constructor<?> constructor, List<Object> args, Interpreter interpreter) {

@@ -34,6 +34,9 @@ public class YmkMath extends YmkInstance {
     defineFunction("abs", 1, (_interpreter, args) -> Math.abs(toDouble(args, 0)), interpreter);
     defineFunction("floor", 1, (_interpreter, args) -> Math.floor(toDouble(args, 0)), interpreter);
     defineFunction("ceil", 1, (_interpreter, args) -> Math.ceil(toDouble(args, 0)), interpreter);
+    defineFunction("sin", 1, (_interpreter, args) -> Math.sin(toDouble(args, 0)), interpreter);
+    defineFunction("cos", 1, (_interpreter, args) -> Math.cos(toDouble(args, 0)), interpreter);
+    defineFunction("tan", 1, (_interpreter, args) -> Math.tan(toDouble(args, 0)), interpreter);
   }
 
   private void defineFunction(String name, int arity, YmkNativeFunction.NativeImpl impl, Interpreter interpreter) {

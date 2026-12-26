@@ -815,6 +815,18 @@ public class Interpreter implements
     Object index = evaluate(expr.index);
     Object value = evaluate(expr.value);
 
+    if (arrayOrMapOrObjInstance instanceof JavaInstanceWrapper wrapper && wrapper.isArray()) {
+      if (!(index instanceof Double)) throw new RuntimeError(null, "Index must be a number.");
+      try {
+        wrapper.setIndex(((Double) index).intValue(), value);
+      } catch (IndexOutOfBoundsException e) {
+        throw new RuntimeError(expr.name, "Array index out of bounds.");
+      } catch (IllegalArgumentException e) {
+        throw new RuntimeError(expr.name, e.getMessage());
+      }
+      return value;
+    }
+
     if (!(arrayOrMapOrObjInstance instanceof List || arrayOrMapOrObjInstance instanceof Map || arrayOrMapOrObjInstance instanceof YmkInstance)) {
       throw new RuntimeError(null, "Can only index arrays or object literals.");
     } else if (arrayOrMapOrObjInstance instanceof List) {
@@ -856,6 +868,15 @@ public class Interpreter implements
   public Object visitArrayIndexExpr(Expr.ArrayIndex expr) {
     Object arrayOrMapOrObjInstance = evaluate(expr.array);
     Object index = evaluate(expr.index);
+
+    if (arrayOrMapOrObjInstance instanceof JavaInstanceWrapper wrapper && wrapper.isArray()) {
+      if (!(index instanceof Double)) throw new RuntimeError(expr.bracket, "Index must be a number.");
+      try {
+        return wrapper.getIndex(((Double) index).intValue());
+      } catch (IndexOutOfBoundsException e) {
+        throw new RuntimeError(expr.bracket, "Array index out of bounds.");
+      }
+    }
 
     if (!(arrayOrMapOrObjInstance instanceof List || arrayOrMapOrObjInstance instanceof Map || arrayOrMapOrObjInstance instanceof YmkInstance)) {
       throw new RuntimeError(expr.bracket, "Can only index arrays or objects.");
@@ -1706,7 +1727,7 @@ public class Interpreter implements
     if (value instanceof Double) return "Number";
     if (value instanceof String) return "String";
     if (value instanceof Boolean) return "Boolean";
-    if (value instanceof List<?>) return "Array";
+    if (value instanceof List<?> || (value instanceof JavaInstanceWrapper wrapper && wrapper.isArray())) return "Array";
     if (value instanceof YmkLambda || value instanceof YmkFunction) return "Function";
     if (value instanceof Expr.ObjectLiteral && isTypeDef(value)) return "TypeDef";
     if (value instanceof YmkInstance) return "Object";
