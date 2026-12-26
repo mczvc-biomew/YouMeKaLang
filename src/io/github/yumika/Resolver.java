@@ -20,7 +20,8 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     // function-type-initializer
     INITIALIZER,
     METHOD,
-    LAMBDA
+    LAMBDA,
+    GENERATOR
   }
 
   private enum ClassType {
@@ -115,6 +116,13 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   }
 
   @Override
+  public Void visitDeferStmt(Stmt.Defer stmt) {
+    resolve(stmt.statement);
+    return null;
+  }
+
+
+  @Override
   public Void visitDestructuringVarStmt(Stmt.DestructuringVarStmt stmt){
     // First resolve the initializer expression
     resolve(stmt.initializer);
@@ -138,12 +146,58 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   }
 
   @Override
+  public Void visitForEachStmt(Stmt.ForEach stmt) {
+    beginScope(); // Create a new local scope for the loop variable
+
+    // Declare and define the loop variable
+    declare(stmt.variable);
+    define(stmt.variable);
+
+    // Resolve the iterable expression
+    resolve(stmt.iterable);
+
+    // Resolve the loop body
+    resolve(stmt.body);
+
+    endScope(); // End the for-loop scope
+    return null;
+  }
+
+  @Override
+  public Void visitForStmt(Stmt.For stmt) {
+    beginScope();
+
+    // Resolve initializer (e.g., var i = 0)
+    if (stmt.initializer != null) {
+      resolve(stmt.initializer);
+    }
+
+    // Resolve condition (e.g., i < 10)
+    if (stmt.condition != null) {
+      resolve(stmt.condition);
+    }
+
+    // Resolve increment (e.g., i += 1)
+    if (stmt.increment != null) {
+      resolve(stmt.increment);
+    }
+
+    // Resolve loop body
+    resolve(stmt.body);
+
+    endScope();
+    return null;
+  }
+
+
+  @Override
   public Void visitFunctionStmt(Stmt.Function stmt) {
+    FunctionType declaration = interpreter.isGeneratorFunction(stmt) ? FunctionType.GENERATOR : FunctionType.FUNCTION;
     declare(stmt.name);
     define(stmt.name);
 
     // pass-function-type
-    resolveFunction(stmt, FunctionType.FUNCTION);
+    resolveFunction(stmt, declaration);
     return null;
   }
 
@@ -368,6 +422,18 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     return null;
   }
 
+  // @TODO: refactor
+  @Override
+  public Void visitTemplateLiteralExpr(Expr.TemplateLiteral expr) {
+    for (Expr.TemplateLiteral.Part part : expr.parts) {
+      if (part instanceof Expr.TemplateLiteral.Expression embedded) {
+        resolve(embedded.expression); // Resolve each interpolated expression
+      }
+    }
+    return null;
+  }
+
+
   @Override
   public Void visitLambdaExpr(Expr.Lambda expr) {
     FunctionType enclosingFunction = currentFunction;
@@ -430,6 +496,13 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   @Override
   public Void visitOptionalGetExpr(Expr.OptionalGet expr) {
     resolve(expr.object);
+    return null;
+  }
+
+  @Override
+  public Void visitPipelineExpr(Expr.Pipeline expr) {
+    resolve(expr.left);
+    resolve(expr.right);
     return null;
   }
 
@@ -516,6 +589,15 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     return null;
   }
 
+  @Override
+  public Void visitYieldExpr(Expr.Yield expr) {
+    if (currentFunction != FunctionType.GENERATOR) {
+      YouMeKa.error(expr.keyword, "Can't yield outside a generator function.");
+    }
+    resolve(expr.value);
+    return null;
+  }
+
   private void resolve(Stmt stmt) { stmt.accept(this); }
   private void resolve(Expr expr) { expr.accept(this); }
   private void resolveFunction(
@@ -585,6 +667,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     for (int i = scopes.size() - 1; i >= 0; i--) {
       if (scopes.get(i).containsKey(name.lexeme)) {
         interpreter.resolve(expr, scopes.size() - i);
+        return;
       }
     }
   }

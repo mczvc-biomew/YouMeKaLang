@@ -8,12 +8,23 @@ public class Builtins {
 
   static YmkInstance loadBuiltins(Interpreter interpreter) {
     Map<String, YmkFunction> methods = new HashMap<>();
-    YmkInstance builtins = new YmkInstance(new YmkClass("__builtins__", null, methods)) {
+    YmkInstance builtins = new YmkInstance(new YmkClass("__builtins__", null, methods, false)) {
       @Override
       public String toString() {
         return "__builtins__";
       }
     };
+    builtins.set("print", new YmkNativeFunction("print", 1, (_interpreter, args) -> {
+      System.out.println(CUtils.stringify(args.get(0), 0));
+      return null;
+    }), interpreter);
+    builtins.set("puts", new YmkNativeFunction("puts", 1, (_interpreter, args) -> {
+      System.out.print(CUtils.stringify(args.get(0), 0));
+      return null;
+    }), interpreter);
+    builtins.set("str", new YmkNativeFunction("str", 1, (_interpreter, args) -> {
+      return CUtils.stringify(args.get(0), 0);
+    }), interpreter);
     builtins.set("env", new YmkCallable() {
       @Override
       public int arity() {
@@ -87,11 +98,11 @@ public class Builtins {
       @Override
       public Object call(Interpreter interpreter, List<Object> arguments, Map<String, Object> kwargs) {
         if (arguments.get(0) instanceof List<?> list) {
-          return list.size();
+          return (double) list.size();
         } else if (arguments.get(0) instanceof String string) {
-          return string.length();
+          return (double) string.length();
         } else if (arguments.get(0) instanceof Map<?, ?> map) {
-          return map.size();
+          return (double) map.size();
         } else {
           throw new RuntimeError(null, "Argument doesn't have a length.");
         }

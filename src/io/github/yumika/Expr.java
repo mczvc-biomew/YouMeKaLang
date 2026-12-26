@@ -27,15 +27,18 @@ abstract class Expr {
     R visitNullCoalesceExpr(NullCoalesce expr);
     R visitObjectLiteralExpr(ObjectLiteral expr);
     R visitOptionalGetExpr(OptionalGet expr);
+    R visitPipelineExpr(Pipeline expr);
     R visitPostfixExpr(Postfix expr);
     R visitPrefixExpr(Prefix expr);
     R visitSetExpr(Set expr);
     R visitSpreadExpr(Spread expr);
     R visitSuperExpr(Super expr);
+    R visitTemplateLiteralExpr(TemplateLiteral expr);
     R visitThisExpr(This expr);
     R visitUnaryExpr(Unary expr);
     R visitUndefinedExpr(Undefined expr);
     R visitVariableExpr(Variable expr);
+    R visitYieldExpr(Yield expr);
   }
 
   static class ListLiteral extends Expr {
@@ -264,6 +267,47 @@ abstract class Expr {
     final List<Expr> parts;
   }
 
+  static class TemplateLiteral extends Expr {
+
+    TemplateLiteral(List<Part> parts) {
+      this.parts = parts;
+    }
+
+    interface Part {}
+
+    static class Text implements Part {
+      final String value;
+      Text(String value) {
+        this.value = value;
+      }
+
+      @Override
+      public String toString() {
+        return value;
+      }
+    }
+
+    static class Expression implements Part {
+      final Expr expression;
+      Expression(Expr expression) {
+        this.expression = expression;
+      }
+
+      @Override
+      public String toString() {
+        return "${" + expression + "}";
+      }
+    }
+
+    @Override
+    <R> R accept(Visitor<R> visitor) {
+      return visitor.visitTemplateLiteralExpr(this);
+    }
+
+    final List<Part> parts;
+  }
+
+
   static class Lambda extends Expr {
     Lambda(List<Token> params, List<Token> paramTypes, Token returnType, Expr body) {
       this.params = params;
@@ -426,6 +470,18 @@ abstract class Expr {
     final Token name;
   }
 
+  static class Pipeline extends Expr {
+    Pipeline(Expr left, Expr right) {
+      this.left = left;
+      this.right = right;
+    }
+
+    @Override
+    <R> R accept(Visitor<R> visitor) { return visitor.visitPipelineExpr(this); }
+    final Expr left;
+    final Expr right;
+  }
+
   static class Postfix extends Expr {
     Postfix(Expr.Variable variable, Token operator) {
       this.variable = variable;
@@ -526,6 +582,19 @@ abstract class Expr {
     public String toString() {
       return super.toString() + "_<Variable: " + name.lexeme + "(" + name.literal + ")>";
     }
+  }
+
+  static class Yield extends Expr {
+    Yield(Token keyword, Expr value) {
+      this.keyword = keyword;
+      this.value = value;
+    }
+
+    @Override
+    <R> R accept(Visitor<R> visitor) { return visitor.visitYieldExpr(this); }
+
+    final Token keyword;
+    final Expr value;
   }
 
   abstract <R> R accept(Visitor<R> visitor);

@@ -1,0 +1,40 @@
+// Minimal GLFW + OpenGL window driven directly from YouMeKa.
+// Run this in a graphical desktop session with an OpenGL-capable driver.
+
+fun main() {
+    var GLFW = lwjgl.glfw.GLFW;
+    var GLFWErrorCallback = lwjgl.glfw.GLFWErrorCallback;
+    var GL = lwjgl.opengl.GL;
+    var GL11 = lwjgl.opengl.GL11;
+
+    var errorCallback = GLFWErrorCallback.createPrint(java.lang.System.err);
+    defer errorCallback.free();
+    GLFW.glfwSetErrorCallback(errorCallback);
+
+    if (!GLFW.glfwInit()) {
+        print "GLFW initialization failed. Check the native libraries and display environment.";
+        return;
+    }
+    defer GLFW.glfwTerminate();
+
+    GLFW.glfwDefaultWindowHints();
+    var window = GLFW.glfwCreateWindow(800, 600, "YouMeKa + LWJGL 3.3.6", 0, 0);
+    if (window == 0) {
+        print "Could not create a GLFW window.";
+        return;
+    }
+    defer GLFW.glfwDestroyWindow(window);
+
+    GLFW.glfwMakeContextCurrent(window);
+    GLFW.glfwSwapInterval(1);
+    GL.createCapabilities();
+
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        GL11.glClearColor(0.08, 0.12, 0.20, 1.0);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        GLFW.glfwSwapBuffers(window);
+        GLFW.glfwPollEvents();
+    }
+}
+
+main();

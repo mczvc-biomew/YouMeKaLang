@@ -61,7 +61,22 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   }
 
   @Override
+  public String visitDeferStmt(Stmt.Defer stmt) {
+    return "(defer " + stmt.statement.accept(this) + ")";
+  }
+
+  @Override
   public String visitExpressionStmt(Stmt.Expression stmt) { return parenthesize(";", stmt.expression) ; }
+
+  @Override
+  public String visitForStmt(Stmt.For stmt) {
+    return parenthesize2("for ", stmt.initializer, stmt.condition, stmt.increment, stmt.body);
+  }
+
+  @Override
+  public String visitForEachStmt(Stmt.ForEach stmt) {
+    return parenthesize2("for-each", stmt.variable, stmt.iterable, stmt.body);
+  }
 
   @Override
   public String visitFunctionStmt(Stmt.Function stmt) {
@@ -203,6 +218,8 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   public String visitInterpolatedStringExpr(Expr.InterpolatedString expr) {
     return parenthesize2("template-string", expr.parts);
   }
+
+  // @TODO: refactor ASTPrinter
   @Override
   public String visitLambdaExpr(Expr.Lambda expr) {
     return parenthesize2("lambda", expr.body, expr.params);
@@ -245,6 +262,11 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   }
 
   @Override
+  public String visitPipelineExpr(Expr.Pipeline expr) {
+    return parenthesize2("pipeline", expr.left, ", fun:", expr.right);
+  }
+
+  @Override
   public String visitObjectLiteralExpr(Expr.ObjectLiteral expr) {
     return parenthesize2("{:}", expr.properties);
   }
@@ -274,6 +296,11 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   public String visitSuperExpr(Expr.Super expr) { return parenthesize2("super", expr.method); }
 
   @Override
+  public String visitTemplateLiteralExpr(Expr.TemplateLiteral expr) {
+    return parenthesize2("template-literal", expr.parts);
+  }
+
+  @Override
   public String visitThisExpr(Expr.This expr) { return "this"; }
 
   @Override
@@ -284,6 +311,11 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
 
   @Override
   public String visitVariableExpr(Expr.Variable expr) { return expr.name.lexeme; }
+
+  @Override
+  public String visitYieldExpr(Expr.Yield expr) {
+    return parenthesize2("yield", expr.keyword, expr.value);
+  }
 
   private String parenthesize(String name, Expr... exprs) {
     StringBuilder builder = new StringBuilder();
@@ -328,9 +360,9 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   public static void main(String[] args) {
     Expr expression = new Expr.Binary(
         new Expr.Unary(
-            new Token(TokenType.MINUS, "-", null, 1),
+            new Token(TokenType.MINUS, "-", null, 1, 1),
             new Expr.Literal(123)),
-        new Token(TokenType.STAR, "*", null, 1),
+        new Token(TokenType.STAR, "*", null, 1, 2),
         new Expr.Grouping(
             new Expr.Literal(45.67)));
 
@@ -339,13 +371,13 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
     List<Expr> elements = Arrays.asList(new Expr.Literal("1"));
     Expr listComp = new Expr.ListComprehension(
         new Expr.Variable(
-            new Token(TokenType.VAR, "x", 'x', 1)
+            new Token(TokenType.VAR, "x", 'x', 1, 1)
         ),
-        new Token(TokenType.VAR, "x", 'x', 1),
+        new Token(TokenType.VAR, "x", 'x', 1, 1),
         new Expr.ListLiteral(elements),
         new Expr.Binary(
             new Expr.Literal("1"),
-            new Token(TokenType.LESS, "<", "<", 1),
+            new Token(TokenType.LESS, "<", "<", 1, 1),
             new Expr.Literal("2")
         )
     );

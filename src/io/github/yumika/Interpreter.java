@@ -2,7 +2,6 @@ package io.github.yumika;
 
 import io.github.yumika.javainterop.*;
 import io.github.yumika.modules.YmkMath;
-import io.github.yumika.CUtils;
 
 import java.io.File;
 import java.io.IOException;
@@ -14,15 +13,22 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Pattern;
 
 public class Interpreter implements
     Expr.Visitor<Object>,
     Stmt.Visitor<Void>
 {
   final Environment globals;
-  private Environment environment;
+  Environment environment;
 
   private final Map<Expr, Integer> locals = new HashMap<>();
+
+  private List<Stmt> pausedStatements = null;
+  private int pausedIndex = 0;
+  private boolean paused = false;
+  private Environment pausedEnvironment = null;
+
 
   private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2,
       runnable -> {
@@ -45,14 +51,29 @@ public class Interpreter implements
     environment = globals;
   }
 
+  // A generator gets its own execution environment but must retain the
+  // resolved Expr -> lexical-distance table and the real global environment.
+  Interpreter(Interpreter parent, Environment env) {
+    this.globals = parent.globals;
+    this.environment = env;
+    this.locals.putAll(parent.locals);
+  }
+
   void initJavaPackage(Environment globals) {
+    // Load optional libraries supplied beside the executable or through
+    // -Dymk.classpath / YMK_CLASSPATH before resolving Java package paths.
+    JavaPackage.installExternalClassPath();
     globals.define("java", new JavaPackage("java"));
+    // LWJGL is exposed through the normal Java reflection bridge. The
+    // libraries are optional at compile time and must be on the runtime classpath.
+    globals.define("org", new JavaPackage("org"));
+    globals.define("lwjgl", new JavaPackage("org.lwjgl"));
     globals.define("Math", new YmkMath(this));
   }
 
   void initGlobalDefinitions(Environment globalEnv) {
     globalEnv.define("undefined", YmkUndefined.INSTANCE);
-    globalEnv.define("__types__", new YmkInstance(new YmkClass("__types__", null, null)));
+    globalEnv.define("__types__", new YmkInstance(new YmkClass("__types__", null, null, false)));
     globalEnv.define("__builtins__", Builtins.loadBuiltins(this));
   }
 
@@ -115,14 +136,20 @@ public class Interpreter implements
       }
     } catch (RuntimeError error) {
       YouMeKa.runtimeError(error);
+    } finally {
+      runDefers(globals);
     }
   }
 
   private Object evaluate(Expr expr) { return expr.accept(this); }
 
   // Statements and State execute
-  private void execute(Stmt stmt) {
+  void execute(Stmt stmt) {
     stmt.accept(this);
+  }
+
+  boolean isExecutionPaused() {
+    return paused;
   }
 
   // Resolving and Binding resolve
@@ -166,6 +193,8 @@ public class Interpreter implements
       setResult |= resolveLogical(setExpr.object, depth);
       setResult |= resolveLogical(setExpr.value, depth);
       return setResult;
+    } else if (expr instanceof Expr.Yield yieldExpr) {
+      return resolveLogical(yieldExpr.value, depth);
     }
 
     return false;
@@ -174,14 +203,34 @@ public class Interpreter implements
   void executeBlock(List<Stmt> statements,
                    Environment environment) {
     Environment previous = this.environment;
+    boolean suspended = false;
     try {
       this.environment = environment;
 
-      for (Stmt statement : statements) {
-        execute(statement);
+      int i = paused && statements == pausedStatements ? pausedIndex : 0;
+      for (; i < statements.size(); i++) {
+        try {
+          execute(statements.get(i));
+        } catch (GeneratorInterpreter.YieldException yield) {
+          pausedStatements = statements;
+          pausedIndex = i + 1;
+          paused = true;
+          pausedEnvironment = environment;
+          suspended = true;
+          throw yield;
+        }
       }
+
+      // Finished execution normally
+      paused = false;
+      pausedStatements = null;
+      pausedEnvironment = null;
+
     } finally {
       this.environment = previous;
+      // Yield suspends a generator; its defers remain pending until it
+      // completes or returns. All other exits unwind this scope.
+      if (!suspended) runDefers(environment);
     }
   }
 
@@ -192,6 +241,28 @@ public class Interpreter implements
       return evaluate(expr);
     } finally {
       this.environment = previous;
+    }
+  }
+
+  public void resumeExecution() {
+    if (!paused || pausedStatements == null) return;
+
+    try {
+      for (int i = pausedIndex; i < pausedStatements.size(); i++) {
+        try {
+          execute(pausedStatements.get(i));
+        } catch (GeneratorInterpreter.YieldException yield) {
+          pausedIndex = i + 1;
+          paused = true;
+          throw yield;
+        }
+      }
+
+      // Done executing
+      paused = false;
+      pausedStatements = null;
+    } catch (GeneratorInterpreter.YieldException yield) {
+      throw yield;
     }
   }
 
@@ -236,7 +307,11 @@ public class Interpreter implements
 
   @Override
   public Void visitBlockStmt(Stmt.Block stmt) {
-    executeBlock(stmt.statements, new Environment(environment));
+    if (paused && pausedStatements == stmt.statements) {
+      executeBlock(stmt.statements, this.environment);
+    } else {
+      executeBlock(stmt.statements, new Environment(environment));
+    }
     return null;
   }
 
@@ -305,8 +380,8 @@ public class Interpreter implements
       methods.put(method.getValue().name.lexeme, function);
     }
 
-    YmkClass klass = new YmkClass(stmt.name.lexeme,
-        (YmkClass)superclass, methods);
+    YmkClass klass = new YmkClass(stmt.name.lexeme, stmt.name,
+        (YmkClass)superclass, methods, stmt.isAbstract);
 
     if (superclass != null) {
       environment = environment.enclosing;
@@ -332,7 +407,7 @@ public class Interpreter implements
 
       } else if (object instanceof YmkInstance) {
         try {
-          value = ((YmkInstance) object).get(new Token(TokenType.IDENTIFIER, key, null, 0),
+          value = ((YmkInstance) object).get(new Token(TokenType.IDENTIFIER, key, null, 0, 0),
               this);
         } catch (RuntimeError re) {
           value = null;
@@ -357,23 +432,135 @@ public class Interpreter implements
   }
 
   @Override
-  public Void visitFunctionStmt(Stmt.Function stmt) {
-    YmkFunction function = new YmkFunction(stmt, environment,
-        false);
-    Object decorated = function;
+  public Void visitDeferStmt(Stmt.Defer stmt) {
+    environment.defer(stmt.statement);
+    return null;
+  }
 
-    for (int i = stmt.decorators.size() - 1; i >= 0; i--) {
-      resolveLogical(stmt.decorators.get(i), 0);
-      Object deco = evaluate(stmt.decorators.get(i));
-
-      if (!(deco instanceof YmkCallable)) {
-        throw new RuntimeError(null, "Decorator must be callable.");
+  /**
+   * Run the deferred statements belonging to one environment, in LIFO order.
+   * The deferred code executes while that environment is the active one.
+   */
+  void runDefers(Environment scope) {
+    Environment previous = environment;
+    RuntimeException firstFailure = null;
+    try {
+      environment = scope;
+      while (scope.hasDeferred()) {
+        Stmt deferred = scope.popDeferred();
+        try {
+          execute(deferred);
+        } catch (RuntimeException error) {
+          if (firstFailure == null) firstFailure = error;
+          else firstFailure.addSuppressed(error);
+        }
       }
-      decorated = ((YmkCallable)deco).call(this, List.of(decorated), Map.of());
+    } finally {
+      environment = previous;
+    }
+    if (firstFailure != null) throw firstFailure;
+  }
+
+  @Override
+  public Void visitForStmt(Stmt.For stmt) {
+    // New scope for the for-loop
+    beginScope();
+    Environment loopScope = environment;
+
+    try {
+      // Execute initializer
+      if (stmt.initializer != null) execute(stmt.initializer);
+
+      while (stmt.condition == null || isTruthy(evaluate(stmt.condition))) {
+        // Execute loop body
+        try {
+          execute(stmt.body);
+        } catch (Stmt.Break e) {
+          break;
+        } catch (Stmt.Continue e) {
+          // Continue with the increment expression.
+          // Fall through to increment
+        }
+
+        if (stmt.increment != null) evaluate(stmt.increment);
+      }
+    } finally {
+      runDefers(loopScope);
+      endScope();
+    }
+    return null;
+  }
+
+
+  public Void visitForEachStmt(Stmt.ForEach stmt) {
+    Object iterable = evaluate(stmt.iterable);
+
+    YmkGenerator.BoundGenerator generator;
+
+    if (iterable instanceof YmkGenerator.BoundGenerator gen) {
+      generator = gen;
+    } else if (iterable instanceof YmkCallable callable) {
+      Object result = callable.call(this, List.of(), Map.of());
+      if (result instanceof YmkGenerator.BoundGenerator genResult) {
+        generator = genResult;
+      } else {
+        throw new RuntimeError(stmt.variable, "Callable did not return a generator.");
+      }
+    }// ❌ Not iterable
+    else {
+      throw new RuntimeError(stmt.variable, "Target in 'for' must be a generator or generator-producing function.");
+    }
+
+    while (true) {
+      Object result;
+      try {
+        result = generator.next();
+      } catch (GeneratorInterpreter.GeneratorComplete e) {
+        break;
+      }
+
+      if (!(result instanceof Map<?, ?> resMap)) break;
+
+      Object value = resMap.get("value");
+      boolean done = Boolean.TRUE.equals(resMap.get("done"));
+      if (done) break;
+
+      // Define or overwrite variable in current environment
+//      beginScope();
+      environment.define(stmt.variable.lexeme, value);
+      execute(stmt.body);
+//      endScope();
+    }
+
+    return null;
+  }
+
+  @Override
+  public Void visitFunctionStmt(Stmt.Function stmt) {
+    // Check if functon contains a 'yield', indicating it's a generator
+    boolean isGenerator = isGeneratorFunction(stmt);
+    YmkCallable callable;
+    if (isGenerator) {
+      callable = new YmkGenerator(stmt, environment);
+    } else {
+      YmkFunction function = new YmkFunction(stmt, environment,
+          false);
+      Object decorated = function;
+
+      for (int i = stmt.decorators.size() - 1; i >= 0; i--) {
+        resolveLogical(stmt.decorators.get(i), 0);
+        Object deco = evaluate(stmt.decorators.get(i));
+
+        if (!(deco instanceof YmkCallable)) {
+          throw new RuntimeError(null, "Decorator must be callable.");
+        }
+        decorated = ((YmkCallable) deco).call(this, List.of(decorated), Map.of());
+      }
+      callable = (YmkCallable) decorated;
     }
 
     // Classes construct-function
-    environment.define(stmt.name.lexeme, decorated);
+    environment.define(stmt.name.lexeme, callable);
     return null;
   }
 
@@ -431,7 +618,7 @@ public class Interpreter implements
       moduleInterpreter.interpret(Collections.singletonList(s));
     }
 
-    YmkClass moduleKlass = new YmkClass("Module", null, new HashMap<>());
+    YmkClass moduleKlass = new YmkClass("Module", null, new HashMap<>(), true);
     YmkInstance namespace = new YmkInstance(moduleKlass);
     moduleEnv.forEach((k, v) -> namespace.set(k, v, this));
     environment.define(aliasName, namespace);
@@ -533,9 +720,9 @@ public class Interpreter implements
           throw new RuntimeError(stmt.name, "Type error: expected '" + stmt.type.lexeme + "'");
         }
       }
-
-      environment.define(stmt.name.lexeme, value);
     }
+    resolveLogical(stmt.initializer, 0);
+    environment.define(stmt.name.lexeme, value);
     return null;
   }
 
@@ -586,8 +773,16 @@ public class Interpreter implements
 
   @Override
   public Void visitWhileStmt(Stmt.While stmt) {
-    while (isTruthy(evaluate(stmt.condition))) {
-      execute(stmt.body);
+    try {
+      while (isTruthy(evaluate(stmt.condition))) {
+        try {
+          execute(stmt.body);
+        } catch (GeneratorInterpreter.YieldException yield) {
+          throw yield;
+        }
+      }
+    } catch (GeneratorInterpreter.YieldException yield) {
+      throw yield;
     }
 
     return null;
@@ -711,7 +906,11 @@ public class Interpreter implements
     if (distance != null) {
       environment.assignAt(distance, expr.name, value);
     } else {
-      globals.assign(expr.name, value);
+      try {
+        globals.assign(expr.name, value);
+      } catch (RuntimeError.UndefinedException e) {
+        environment.assign(expr.name, value);
+      }
     }
 
     return value;
@@ -868,14 +1067,22 @@ public class Interpreter implements
       kwargs.put(entry.getKey(), evaluate(entry.getValue()));
     }
 
-    if (callee instanceof JavaClassWrapper) {
-      return ((JavaClassWrapper) callee).call(args);
+    if (callee instanceof JavaClassWrapper javaClass) {
+      return javaClass.call(this, args);
     }
-    if (callee instanceof JavaInstanceMethod) {
-      return ((JavaInstanceMethod) callee).call(args);
+    if (callee instanceof JavaInstanceMethod javaMethod) {
+      return javaMethod.call(this, args);
     }
-    if (callee instanceof JavaStaticMethod) {
-      return ((JavaStaticMethod) callee).call(args);
+    if (callee instanceof JavaStaticMethod javaMethod) {
+      return javaMethod.call(this, args);
+    }
+    if (callee instanceof JavaPackage javaPackage) {
+      throw new RuntimeError(expr.paren,
+          "Cannot call unresolved Java package '" + javaPackage.getPackageName() + "'. "
+              + "The Java class was not found. For an executable JAR, put dependency JARs in a "
+              + "sibling lib/ directory or launch with -Dymk.classpath=lib/* before -jar. "
+              + "For LWJGL 3.3.6 include lwjgl, lwjgl-glfw, lwjgl-opengl, and matching natives. "
+              + JavaPackage.classPathDiagnostic());
     }
 
     // check-is-callable
@@ -948,9 +1155,11 @@ public class Interpreter implements
 
     Object object = evaluate(expr.object);
 
+    // Support primitive meta-access
     if ("__class__".equals(expr.name.lexeme)) {
       return getTypeName(object);
     }
+    // Support for Java interop
     if (object instanceof JavaPackage) {
       return ((JavaPackage) object).get(expr.name.lexeme);
     }
@@ -961,14 +1170,60 @@ public class Interpreter implements
       return ((JavaInstanceWrapper) object).get(expr.name.lexeme);
     }
 
-
+    // Support for user-defined instances
     if (object instanceof YmkInstance) {
       return ((YmkInstance) object).get(expr.name, this);
     }
-
+    // Support for hash map-style object access
     if (object instanceof Map) {
       Object getValue = ((Map<String, Object>)object).get(expr.name.lexeme);
       return  getValue;
+    }
+    // Generator method access: gen.next
+    if (object instanceof YmkGenerator.BoundGenerator bound) {
+      if ("next".equals(expr.name.lexeme)) {
+        return new YmkNativeFunction("next", 0, (interpreter, args) -> bound.next());
+      }
+    }
+
+    // Support for strings, numbers, etc.
+    if (object instanceof String str) {
+      switch (expr.name.lexeme) {
+
+        case "length":
+          return (double) str.length();
+        case "upper":
+          return new YmkNativeFunction("upper", 0,
+              (interpreter, args) -> str.toUpperCase());
+        case "lower":
+          return new YmkNativeFunction("lower", 0, (interpreter, args) -> str.toLowerCase());
+
+        case "strip":
+        case "trim":
+          return new YmkNativeFunction("trim", 0, (interpreter, args) -> str.trim());
+        case "split":
+          return new YmkNativeFunction("split", 1, (interpreter, args) -> {
+            String delimiter = args.get(0).toString();
+            return Arrays.asList(str.split(Pattern.quote(delimiter)));
+          });
+        case "contains":
+          return new YmkNativeFunction("contains", 1, (interpreter, args) -> {
+            return str.contains(args.get(0).toString());
+          });
+        default: break;
+      }
+    }
+
+    if (object instanceof Number num) {
+      if ("__class__".equals(expr.name.lexeme)) {
+        return getTypeName(num);
+      }
+    }
+
+    if (object instanceof YmkCallable callable) {
+      if ("__name__".equals(expr.name.lexeme)) {
+        return callable.toString();
+      }
     }
 
     if (object == null) return null;
@@ -989,6 +1244,33 @@ public class Interpreter implements
     }
     return builder.toString();
   }
+
+  // @TODO: use this instead of visitInterpolatedString
+  @Override
+  public Object visitTemplateLiteralExpr(Expr.TemplateLiteral expr) {
+    StringBuilder builder = new StringBuilder();
+
+    for (Expr.TemplateLiteral.Part part : expr.parts) {
+      if (part instanceof Expr.TemplateLiteral.Text text) {
+        builder.append(text.value);
+      } else if (part instanceof Expr.TemplateLiteral.Expression interpolation) {
+        Object value = evaluate(interpolation.expression);
+
+        // Handle __fmt__ if present
+        if (value instanceof YmkInstance instance && instance.containsField("__fmt__")) {
+          Object fmt = instance.get(new Token(TokenType.IDENTIFIER, "__fmt__", null, 0, 0), this);
+          if (fmt instanceof YmkCallable fn) {
+            value = fn.call(this, List.of(), Map.of());
+          }
+        }
+
+        builder.append(value != null ? value.toString() : "null");
+      }
+    }
+
+    return builder.toString();
+  }
+
 
   @Override
   public Object visitLambdaExpr(Expr.Lambda expr) {
@@ -1098,7 +1380,7 @@ public class Interpreter implements
             value = map.get(key);
           } else if (target instanceof YmkInstance inst) {
             try {
-              value = inst.get(new Token(TokenType.IDENTIFIER, key, null, 0), this);
+              value = inst.get(new Token(TokenType.IDENTIFIER, key, null, 0, 0), this);
             } catch (RuntimeError e) {
               return false;
             }
@@ -1158,7 +1440,7 @@ public class Interpreter implements
 
   @Override
   public Object visitObjectLiteralExpr(Expr.ObjectLiteral expr) {
-    YmkClass objectLiteralKlass = new YmkClass("Object", null, new HashMap<>());
+    YmkClass objectLiteralKlass = new YmkClass("Object", null, new HashMap<>(), false);
     YmkInstance self = new YmkInstance(objectLiteralKlass);
 
     if (expr.properties == null) return self;
@@ -1207,6 +1489,18 @@ public class Interpreter implements
       return YmkUndefined.INSTANCE;
     }
     return getProperty(object, expr.name);
+  }
+
+  @Override
+  public Object visitPipelineExpr(Expr.Pipeline expr) {
+    Object value = evaluate(expr.left);
+    Object fun = evaluate(expr.right);
+
+    if (!(fun instanceof YmkCallable)) {
+      throw new RuntimeError(null, "`|>` expects a callable on the right side.");
+    }
+
+    return ((YmkCallable) fun).call(this, List.of(value), Map.of());
   }
 
   @Override
@@ -1330,6 +1624,25 @@ public class Interpreter implements
     return lookUpVariable(expr.name, expr);
   }
 
+  private void beginScope() {
+    environment = new Environment(environment); // new local scope
+  }
+
+  private void endScope() {
+    environment = environment.enclosing; // pop back to outer
+  }
+
+
+  @Override
+  public Object visitYieldExpr(Expr.Yield expr) {
+    Object value = null;
+    if (expr.value != null) {
+      value = evaluate(expr.value);
+    }
+    resolveLogical(expr, 0);
+    throw new GeneratorInterpreter.YieldException(value);
+  }
+
   private Object evaluateWithEnv(Expr expr, Environment env) {
     Environment previous = this.environment;
     try {
@@ -1362,8 +1675,14 @@ public class Interpreter implements
           }
           throw new RuntimeError.UndefinedException(undefEx);
         } catch (RuntimeError.UndefinedException undefEx2) {
-          throw new RuntimeError.ReferenceError(name,
-              "Uncaught ReferenceError: " + name.lexeme + " is not defined");
+          Object value = YmkUndefined.INSTANCE;
+          try {
+            value = environment.get(name.lexeme);
+          } catch (RuntimeError.UndefinedException undefEx3) {
+            throw new RuntimeError.ReferenceError(name,
+                "Uncaught ReferenceError: " + name.lexeme + " is not defined");
+          }
+          return value;
         }
       }
     }
@@ -1462,6 +1781,18 @@ public class Interpreter implements
     for ( Object value : ((YmkInstance)globals.get("__types__")).getFields().values() ) {
       boolean ret = isTypeMatchAgainstDef(typeDef, value);
       if (ret) return true;
+    }
+    return false;
+  }
+
+  boolean isGeneratorFunction(Stmt.Function function) {
+    YmkGenerator.GeneratorDetector detector = new YmkGenerator.GeneratorDetector();
+    try {
+      for (Stmt stmt : function.body) {
+        stmt.accept(detector);
+      }
+    } catch (YmkGenerator.GeneratorDetectedException e) {
+      return true;
     }
     return false;
   }

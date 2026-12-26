@@ -27,12 +27,24 @@ class Parser {
   }
 
   private Expr expression() {
-    return matchExpr();
+    return pipeline();
+  }
+
+  private Expr pipeline() {
+    Expr expr =  matchExpr();
+
+    while(match(PIPE_GREATER)) {
+      Token operator = previous();
+      Expr right = matchExpr();
+      expr = new Expr.Pipeline(expr, right);
+    }
+
+    return expr;
   }
 
   private Stmt declaration() {
     try {
-      if (match(CLASS)) return classDeclaration();
+      if (match(ABSTRACT) || match(CLASS)) return classDeclaration();
 
       if (match(INTERFACE)) return interfaceDeclaration();
 
@@ -50,6 +62,9 @@ class Parser {
   }
 
   private Stmt classDeclaration() {
+    boolean isAbstract = previous().lexeme.equals("abstract");
+    if (isAbstract) consume(CLASS, "expect abstract class.");
+
     Token name = consume(IDENTIFIER, "Expect class name.");
 
     Expr.Variable superclass = null;
@@ -75,10 +90,12 @@ class Parser {
 
     consume(RIGHT_BRACE, "Expect '}' after class body.");
 
-    return new Stmt.Class(name, superclass, interfaces, methods);
+    return new Stmt.Class(name, superclass, interfaces, methods, isAbstract);
   }
 
   private Stmt statement() {
+    if (match(DEFER)) return new Stmt.Defer(statement());
+
     if (match(IMPORT)) return importStatement();
 
     if (match(FOR)) return forStatement();
@@ -136,10 +153,50 @@ class Parser {
     if (match(SEMICOLON)) {
       initializer = null;
     } else if (match(VAR)) {
-      initializer = varDeclaration();
+      if (match(TokenType.LEFT_BRACE)) {
+        return destructuringVarStmt();
+      }
+
+      Token name = consume(IDENTIFIER, "Expect loop variable name.");
+
+      if (match(IN)) {
+        Expr iterable = expression();
+        consume(RIGHT_PAREN, "Expect ')' after iterable.");
+        Stmt body = statement();
+        return new Stmt.ForEach(name, iterable, body);
+      }
+
+      Token typeAnnotation = null;
+      if (match(COLON)) {
+        typeAnnotation = consume(IDENTIFIER, "Expect type name after ':'.");
+      }
+
+      Expr initializerExpr = null;
+      if (match(EQUAL)) {
+        initializerExpr = expression();
+      }
+
+      consume(SEMICOLON, "Expect ';' after variable declaration.");
+
+      initializer = new Stmt.Var(name, typeAnnotation, initializerExpr);
+      return finishClassicForLoop(initializer);
     } else {
       initializer = expressionStatement();
     }
+
+    return finishClassicForLoop(initializer);
+  }
+
+  private Stmt destructuringVarStmt() {
+    // object destructuring: var {a, b, c = "default"} = expr;
+    List<Stmt.DestructuringVarStmt.DestructuringField> fields = parseDestructuringPattern();
+    consume(TokenType.EQUAL, "Expect '=' after destructuring pattern.");
+    Expr initializer = expression();
+    consume(TokenType.SEMICOLON, "Expect ';' after variable declaration.");
+    return new Stmt.DestructuringVarStmt(fields, initializer);
+  }
+
+  private Stmt finishClassicForLoop(Stmt initializer) {
 
     Expr condition = null;
     if (!check(SEMICOLON)) {
@@ -198,7 +255,7 @@ class Parser {
       Token next = consume(IDENTIFIER,
           "Expect identifier after '.'.");
       pathParts.add(next);
-      path = new Token(IDENTIFIER, path.lexeme + "." + next.lexeme, null, path.line);
+      path = new Token(IDENTIFIER, path.lexeme + "." + next.lexeme, null, path.line, path.column);
     }
 
     if (match(AS)) {
@@ -286,16 +343,7 @@ class Parser {
     return parsePattern();
   }
 
-  private Stmt varDeclaration() {
-    if (match(TokenType.LEFT_BRACE)) {
-      // object destructuring: var {a, b, c = "default"} = expr;
-      List<Stmt.DestructuringVarStmt.DestructuringField> fields = parseDestructuringPattern();
-      consume(TokenType.EQUAL, "Expect '=' after destructuring pattern.");
-      Expr initializer = expression();
-      consume(TokenType.SEMICOLON, "Expect ';' after variable declaration.");
-      return new Stmt.DestructuringVarStmt(fields, initializer);
-    }
-
+  private Stmt variableDeclaration() {
     Token name = consume(IDENTIFIER, "Expect variable name.");
 
     Token typeAnnotation = null;
@@ -311,6 +359,19 @@ class Parser {
     consume(SEMICOLON, "Expect ';' after variable declaration.");
 
     return new Stmt.Var(name, typeAnnotation, initializer);
+  }
+
+  private Stmt varDeclaration() {
+    if (match(TokenType.LEFT_BRACE)) {
+      // object destructuring: var {a, b, c = "default"} = expr;
+      List<Stmt.DestructuringVarStmt.DestructuringField> fields = parseDestructuringPattern();
+      consume(TokenType.EQUAL, "Expect '=' after destructuring pattern.");
+      Expr initializer = expression();
+      consume(TokenType.SEMICOLON, "Expect ';' after variable declaration.");
+      return new Stmt.DestructuringVarStmt(fields, initializer);
+    }
+
+    return variableDeclaration();
   }
 
   private List<Stmt.DestructuringVarStmt.DestructuringField> parseDestructuringPattern() {
@@ -354,7 +415,7 @@ class Parser {
     }
 
     if (decorated && !match(FUN)) {
-      error(peek(), "Expect 'fun'.");
+      throw error(peek(), "Expect 'fun'.");
     }
 
     Token name = consume(IDENTIFIER, "Expect " + kind + " name.");
@@ -372,7 +433,7 @@ class Parser {
     if (!check(RIGHT_PAREN)) {
       do {
         if (parameters.size() >= 255) {
-          error(peek(), "Maximum of 255 parameters.");
+          throw error(peek(), "Maximum of 255 parameters.");
         }
 
         if (match(STAR_STAR)) {
@@ -450,11 +511,10 @@ class Parser {
         Token name = ((Expr.Variable)array).name;
         Expr index = ((Expr.ArrayIndex)expr).index;
         return new Expr.ArrayAssign(name, array, index, value);
-      } else if (expr instanceof Expr.Get) {
-        Expr.Get get = (Expr.Get)expr;
+      } else if (expr instanceof Expr.Get get) {
         return new Expr.Set(get.object, get.name, value);
       }
-      error(operator, "Invalid assignment target.");
+      throw error(operator, "Invalid assignment target.");
     }
     return expr;
   }
@@ -583,7 +643,7 @@ class Parser {
     if (!check(RIGHT_PAREN)) {
       do {
         if (arguments.size() >= 255) {
-          error(peek(), "Maximum of 255 arguments.");
+          throw error(peek(), "Maximum of 255 arguments.");
         }
         if (check(IDENTIFIER) && peekNext().type == COLON) {
           Token key = consume(IDENTIFIER, "Expect keyword argument.");
@@ -645,17 +705,7 @@ class Parser {
     }
 
     if (match(TEMPLATE_STRING)) {
-      List<Object> parts = (List<Object>) previous().literal;
-      List<Expr> expressions = new ArrayList<>();
-
-      for (Object part : parts) {
-        if (part instanceof String str) {
-          expressions.add(new Expr.Literal(str));
-        } else if (part instanceof Token token) {
-          expressions.add(parseTemplateExpr(token));
-        }
-      }
-      return new Expr.InterpolatedString(expressions);
+      return parseTemplateString();
     }
 
     if (match(SUPER)) {
@@ -672,6 +722,18 @@ class Parser {
       return new Expr.Variable(previous());
     }
 
+    if (check(PRINT) && isInExpressionContext()) {
+      Token fakeIdentifier = new Token(TokenType.IDENTIFIER, "print", null, peek().line, peek().column);
+      advance(); // consume 'print'
+      return new Expr.Variable(fakeIdentifier);
+    }
+
+    if (check(PUTS) && isInExpressionContext()) {
+      Token fakeIdentifier = new Token(TokenType.IDENTIFIER, "puts", null, peek().line, peek().column);
+      advance(); // consume 'puts'
+      return new Expr.Variable(fakeIdentifier);
+    }
+
     if (match(LEFT_PAREN)) {
       Expr expr = expression();
       consume(RIGHT_PAREN, "Expect ')' after expression.");
@@ -684,6 +746,7 @@ class Parser {
       }
       return listLiteral();
     }
+
     if (match(LEFT_BRACE)) {
       if (match(RIGHT_BRACE)) {
         return new Expr.ObjectLiteral(null);
@@ -697,7 +760,16 @@ class Parser {
       return lambda();
     }
 
+    if (match(YIELD)) {
+      return yieldExpression();
+    }
+
     throw error(peek(), "Expect expression.");
+  }
+
+
+  private boolean isInExpressionContext() {
+    return true;
   }
 
   private Expr caseExpression() {
@@ -834,7 +906,7 @@ class Parser {
       if (!check(PIPE)) {
         do {
           if (parameters.size() >= 255) {
-            error(peek(), "Maximum of 255 parameters.");
+            throw error(peek(), "Maximum of 255 parameters.");
           }
           parameters.add(consume(IDENTIFIER, "Expect parameter name."));
 
@@ -1088,6 +1160,23 @@ class Parser {
     return new Expr.ObjectLiteral(properties);
   }
 
+  private Expr parseTemplateString() {
+    List<Object> parts = (List<Object>) previous().literal;
+    List<Expr> expressions = new ArrayList<>();
+
+    for (Object part : parts) {
+      if (part instanceof String str) {
+        expressions.add(new Expr.Literal(str));
+      } else if (part instanceof Token token) {
+        expressions.add(parseTemplateExpr(token));
+      } else {
+        throw error(peek(), "Unexpected token in template literal.");
+      }
+    }
+
+    return new Expr.InterpolatedString(expressions);
+  }
+
   private Expr parseTemplateExpr(Token token) {
     String exprSource = token.lexeme;
     Scanner scanner = new Scanner(exprSource);
@@ -1095,6 +1184,15 @@ class Parser {
 
     Parser subParser = new Parser(innerTokens);
     return subParser.expression();
+  }
+
+  private Expr yieldExpression() {
+    Token keyword = previous();
+    Expr value = null;
+    if (!check(SEMICOLON)) {
+      value = expression();
+    }
+    return new Expr.Yield(keyword, value);
   }
 
   private boolean match(TokenType... types) {

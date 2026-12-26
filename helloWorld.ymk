@@ -1,3 +1,28 @@
+fun countTo(n) {
+  var i = 0;
+  while (i < n) {
+    if (i < 5)
+      yield i;
+    i = i + 1;
+  }
+}
+
+for (var x in countTo(8)) {
+  print x;
+}
+var g = countTo(10);
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+print g.next();
+
 try {
   var x = 1 / 0;
   print x;
@@ -52,7 +77,11 @@ print "";
 
 import modules.helloWorld as hw;
 
-print "Start";
+fun toUpper(s) { return s.upper(); }
+
+var message = "Start";
+"Ready: " |> puts;
+message |> toUpper |> print;
 //setTimeout(|| { print "Hi after 1s"; }, 1000);
 //var id = setInterval(|count| { print `tick${"." * (4 - count)}`; }, 500);
 
@@ -72,7 +101,10 @@ print "";
 print hw.hello()["greetings2"]() + ".";
 print hw.hello()["greetings3"]();
 print `: (hw.hello) is: ${typeof(hw.hello)} that returns ${typeof(hw.hello())}`;
-print hw.hello();
+hw.hello.__name__ |> print;
+" " |> puts;
+var hw_hello = hw.hello();
+str(hw_hello) + " " |> print;
 print "";
 
 
@@ -147,6 +179,7 @@ fun callCaller() {
 callCaller();
 print "fun () { return 42; }";
 print (fun () { return 42; })();
+print (fun () { var b = "a"; print b; return b; })();
 
 fun memoize(fn) {
     var cache = {};
@@ -316,6 +349,7 @@ print nothing?.name ?? "Guest";
 print "";
 
 
+
 print "# Comparison";
 var noReturn = || {};
 print "var noReturn = || {};";
@@ -334,3 +368,56 @@ print str(noReturn) + " == " + str("noReturn" == "noReturn");
 print `noReturn = ${noReturn}`;
 
 print !true == not true;
+
+print "\nEnd of program.";
+
+// Regression test: assignment to a captured variable.
+//
+// Without the lexical-distance fix, the assignment can target the
+// global environment instead of the enclosing function environment.
+print "# Captured variable assignment regression";
+
+fun testCapturedAssignment() {
+    var captured = "before";
+
+    fun updateCaptured() {
+        captured = "after";
+        print "Inside closure: " + captured;
+    }
+
+    updateCaptured();
+    print "In enclosing function: " + captured;
+}
+
+testCapturedAssignment();
+
+// The buggy implementation may accidentally create this global binding.
+// If it does, this prints "after", even though the captured local stayed
+// "before" inside both functions.
+// print "At global scope: " + captured;
+
+fun test() {
+    var x = 1;
+    x = 2;
+    print x;
+}
+
+test();
+
+fun outer() {
+    var value = "outer";
+
+    fun inner() {
+        var value = "inner";
+        value = "updated";
+        print value;
+    }
+
+    inner();
+    print value;
+}
+outer();
+
+var i = 1;
+i = i + 1;
+print i;

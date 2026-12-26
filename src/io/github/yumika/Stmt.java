@@ -9,7 +9,10 @@ abstract class Stmt {
     R visitCaseStmt(Case stmt);
     R visitClassStmt(Class stmt);
     R visitDestructuringVarStmt(DestructuringVarStmt stmt);
+    R visitDeferStmt(Defer stmt);
     R visitExpressionStmt(Expression stmt);
+    R visitForStmt(For stmt);
+    R visitForEachStmt(ForEach stmt);
     R visitFunctionStmt(Function stmt);
     R visitIfStmt(If stmt);
     R visitImportStmt(Import stmt);
@@ -23,6 +26,8 @@ abstract class Stmt {
     R visitVarStmt(Var stmt);
     R visitWhileStmt(While stmt);
   }
+  public static class Break extends RuntimeException {}
+  public static class Continue extends RuntimeException {}
 
   static class Block extends Stmt {
     Block(List<Stmt> statements) { this.statements = statements; }
@@ -62,7 +67,9 @@ abstract class Stmt {
     Class(Token name,
           Expr.Variable superclass,
           List<Token> interfaces,
-          Map<String, Function> methods) {
+          Map<String, Function> methods,
+          boolean isAbstract) {
+      this.isAbstract = isAbstract;
       this.name = name;
       this.interfaces = interfaces;
       this.superclass = superclass;
@@ -72,6 +79,7 @@ abstract class Stmt {
     @Override
     <R> R accept(Visitor<R> visitor) { return visitor.visitClassStmt(this); }
 
+    final boolean isAbstract;
     final Token name;
     final Expr.Variable superclass;
     final List<Token> interfaces;
@@ -101,6 +109,15 @@ abstract class Stmt {
     final Expr initializer;
   }
 
+  static class Defer extends Stmt {
+    Defer(Stmt statement) { this.statement = statement; }
+
+    @Override
+    <R> R accept(Visitor<R> visitor) { return visitor.visitDeferStmt(this); }
+
+    final Stmt statement;
+  }
+
   static class Expression extends Stmt {
     Expression(Expr expression) { this.expression = expression;}
 
@@ -108,6 +125,36 @@ abstract class Stmt {
     <R> R accept(Visitor<R> visitor) { return visitor.visitExpressionStmt(this); }
 
     final Expr expression;
+  }
+
+  static class For extends Stmt {
+    public For(Stmt initializer, Expr condition, Expr increment, Stmt body) {
+      this.initializer = initializer;
+      this.condition = condition;
+      this.increment = increment;
+      this.body = body;
+    }
+
+    <R> R accept(Visitor<R> visitor) { return visitor.visitForStmt(this); }
+
+    final Stmt initializer;
+    final Expr condition;
+    final Expr increment;
+    final Stmt body;
+  }
+
+  static class ForEach extends Stmt {
+    ForEach(Token variable, Expr iterable, Stmt body) {
+      this.variable = variable;
+      this.iterable = iterable;
+      this.body = body;
+    }
+
+    <R> R accept(Visitor<R> visitor) { return visitor.visitForEachStmt(this); }
+
+    final Token variable;
+    final Expr iterable;
+    final Stmt body;
   }
 
   static class Function extends Stmt {

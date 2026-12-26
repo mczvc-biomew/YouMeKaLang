@@ -43,11 +43,11 @@ To create an expressive, extensible, and versatile programming language that bri
 
 ### [0.0.8]
 * unified variable assignment
-* Functions (Statement and Expression), named and anonymous, getters & setters;
+* Functions (Statement and Expression), named and anonymous, getters & setters, *new* Generators!;
   * Functional programming;
   * builtins (initial plan, ongoing)
 * Lambda function (syntax like Ruby; not function arrows)
-* Class (Object oriented programming)
+* Class, Abstract Class, Interface (Object oriented programming)
 * If, Case conditional expressions + (and, or, not binary operators)
 * Try / Catch error handling, (throw exceptions)!
 * Number, Boolean, String (Template, interpolation), Array, Object Literals
@@ -57,12 +57,16 @@ To create an expressive, extensible, and versatile programming language that bri
   * spread object operator
   * object destructuring
 * Java Interoperability!
+* Add defer support
+* Add LWJGL support!!
 
 ## How to use:
-### Download [YMK-0.0.8rc3](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.8rc3/YMK-0.0.8rc3.jar)
+### Download [YMK-0.0.9rc1](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YMK-0.0.9rc1.jar)
 
 > execute
 > ``java -jar <name-of-ymk-executable> <source-file.ymk>``
+
+> for example ``java -Dorg.lwjgl.util.Debug=true -Dymk.classpath=lwjgl-release-3.3.6-custom/ -jar YMK-0.0.9rc1.jar lwjgl-window.ymk``
 
 ## Examples:
 > See [helloWorld](./helloWorld.ymk)
