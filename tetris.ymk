@@ -1,0 +1,712 @@
+// YouMeKa Lang Tetris with T-spins.
+// Requires the LWJGL 3.3.6 dependencies configured in build.gradle.
+// Controls: Left/Right or A/D move, Down/S soft drop, Up/X rotate CW,
+// Z rotate CCW, Space hard drop, C hold, P pause, R restart.
+
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL;
+var GL11 = lwjgl.opengl.GL11;
+
+var WINDOW_WIDTH = 900;
+var WINDOW_HEIGHT = 680;
+var COLS = 10;
+var ROWS = 20;
+var CELL = 28;
+var BOARD_X = 64;
+var BOARD_Y = 44;
+
+// Piece order: I, J, L, O, S, T, Z.
+// Each piece stores four (x,y) pairs around its rotation pivot.
+var SHAPES = [
+    [-1,0, 0,0, 1,0, 2,0],
+    [-1,-1, -1,0, 0,0, 1,0],
+    [1,-1, -1,0, 0,0, 1,0],
+    [0,0, 1,0, 0,1, 1,1],
+    [0,-1, 1,-1, -1,0, 0,0],
+    [-1,0, 0,0, 1,0, 0,-1],
+    [-1,-1, 0,-1, 0,0, 1,0]
+];
+
+// Five-by-seven bitmap digits used for the compact score display.
+var BIT_VALUES = [16,8,4,2,1];
+var FONT = [
+    14,17,17,31,17,17,17,  // A
+    30,17,17,30,17,17,30,  // B
+    14,17,16,16,16,17,14,  // C
+    30,17,17,17,17,17,30,  // D
+    31,16,16,30,16,16,31,  // E
+    31,16,16,30,16,16,16,  // F
+    14,17,16,23,17,17,15,  // G
+    17,17,17,31,17,17,17,  // H
+    14,4,4,4,4,4,14,       // I
+    7,2,2,2,18,18,12,      // J
+    17,18,20,24,20,18,17,  // K
+    16,16,16,16,16,16,31,  // L
+    17,27,21,21,17,17,17,  // M
+    17,25,25,21,19,19,17,  // N
+    14,17,17,17,17,17,14,  // O
+    30,17,17,30,16,16,16,  // P
+    14,17,17,17,21,18,13,  // Q
+    30,17,17,30,20,18,17,  // R
+    15,16,16,14,1,1,30,    // S
+    31,4,4,4,4,4,4,        // T
+    17,17,17,17,17,17,14,  // U
+    17,17,17,17,17,10,4,   // V
+    17,17,17,21,21,21,10,  // W
+    17,17,10,4,10,17,17,  // X
+    17,17,10,4,4,4,4,      // Y
+    31,1,2,4,8,16,31       // Z
+];
+
+var DIGITS = [
+    14,17,19,21,25,17,14,
+    4,12,4,4,4,4,14,
+    14,17,1,2,4,8,31,
+    30,1,1,14,1,1,30,
+    2,6,10,18,31,2,2,
+    31,16,16,30,1,1,30,
+    14,16,16,30,17,17,14,
+    31,1,2,4,8,8,8,
+    14,17,17,14,17,17,14,
+    14,17,17,15,1,1,14
+];
+
+var board = new int[200];
+var bag = [0,1,2,3,4,5,6];
+var bagIndex = 7;
+var currentType = 0;
+var nextType = 0;
+var holdType = -1;
+var holdUsed = false;
+var pieceX = 4;
+var pieceY = 1;
+var rotation = 0;
+var lastActionWasRotation = false;
+var lastKickIndex = 0;
+var gameOver = false;
+var paused = false;
+var score = 0;
+var totalLines = 0;
+var level = 1;
+var combo = -1;
+var backToBack = false;
+var fallInterval = 0.8;
+var gravityTimer = 0.0;
+var softDropTimer = 0.0;
+var lockTimer = 0.0;
+var lastClearText = "READY";
+
+var previousLeft = false;
+var previousRight = false;
+var previousCW = false;
+var previousCCW = false;
+var previousHardDrop = false;
+var previousHold = false;
+var previousPause = false;
+var previousRestart = false;
+var leftRepeatTimer = 0.0;
+var rightRepeatTimer = 0.0;
+
+var window = 0;
+
+fun shapeX(kind, turn, cell) {
+    var x = SHAPES[kind][cell * 2];
+    var y = SHAPES[kind][cell * 2 + 1];
+    var n = 0;
+    var temp = 0;
+    if (kind == 3) return x;
+    while (n < turn) {
+        temp = x;
+        x = 0 - y;
+        y = temp;
+        n = n + 1;
+    }
+    return x;
+}
+
+fun shapeY(kind, turn, cell) {
+    var x = SHAPES[kind][cell * 2];
+    var y = SHAPES[kind][cell * 2 + 1];
+    var n = 0;
+    var temp = 0;
+    if (kind == 3) return y;
+    while (n < turn) {
+        temp = x;
+        x = 0 - y;
+        y = temp;
+        n = n + 1;
+    }
+    return y;
+}
+
+fun canPlace(kind, px, py, turn) {
+    var valid = true;
+    for (var c = 0; c < 4; c++) {
+        var x = px + shapeX(kind, turn, c);
+        var y = py + shapeY(kind, turn, c);
+        if (x < 0 or x >= COLS or y >= ROWS) {
+            valid = false;
+        } else if (y >= 0) {
+            if (board[y * COLS + x] != 0) valid = false;
+        }
+    }
+    return valid;
+}
+
+fun blockedAt(x, y) {
+    if (x < 0 or x >= COLS or y >= ROWS) return true;
+    if (y < 0) return false;
+    return board[y * COLS + x] != 0;
+}
+
+fun refillBag() {
+    for (var i = 0; i < 7; i++) bag[i] = i;
+    for (var j = 6; j > 0; j--) {
+        var swapIndex = java.lang.Math.floor(java.lang.Math.random() * (j + 1));
+        var temp = bag[j];
+        bag[j] = bag[swapIndex];
+        bag[swapIndex] = temp;
+    }
+    bagIndex = 0;
+}
+
+fun takeNextPiece() {
+    if (bagIndex >= 7) refillBag();
+    var result = bag[bagIndex];
+    bagIndex = bagIndex + 1;
+    return result;
+}
+
+fun spawnNextPiece() {
+    currentType = nextType;
+    nextType = takeNextPiece();
+    pieceX = 4;
+    pieceY = 1;
+    rotation = 0;
+    lastActionWasRotation = false;
+    lastKickIndex = 0;
+    lockTimer = 0.0;
+    gravityTimer = 0.0;
+    softDropTimer = 0.0;
+    holdUsed = false;
+    if (!canPlace(currentType, pieceX, pieceY, rotation)) {
+        gameOver = true;
+        lastClearText = "TOP OUT";
+    }
+}
+
+fun resetGame() {
+    board = new int[200];
+    bag = [0,1,2,3,4,5,6];
+    bagIndex = 7;
+    currentType = 0;
+    nextType = takeNextPiece();
+    holdType = -1;
+    holdUsed = false;
+    gameOver = false;
+    paused = false;
+    score = 0;
+    totalLines = 0;
+    level = 1;
+    combo = -1;
+    backToBack = false;
+    fallInterval = 0.8;
+    gravityTimer = 0.0;
+    softDropTimer = 0.0;
+    lockTimer = 0.0;
+    lastClearText = "READY";
+    spawnNextPiece();
+}
+
+fun movePiece(dx, dy) {
+    if (canPlace(currentType, pieceX + dx, pieceY + dy, rotation)) {
+        pieceX = pieceX + dx;
+        pieceY = pieceY + dy;
+        lastActionWasRotation = false;
+        lockTimer = 0.0;
+        return true;
+    }
+    return false;
+}
+
+fun rotatePiece(direction) {
+    if (currentType == 3) return false;
+
+    var targetRotation = rotation + 1;
+    if (direction < 0) targetRotation = rotation + 3;
+    if (targetRotation >= 4) targetRotation = targetRotation - 4;
+    var kickX = [0,-1,1,-2,2,0,0];
+    var kickY = [0,0,0,0,0,-1,1];
+
+    // The I tetromino uses a wider kick profile than the other pieces.
+    if (currentType == 0) {
+        kickX = [0,-2,1,-2,1,0,0];
+        kickY = [0,0,0,-1,2,-2,1];
+    }
+
+    var k = 0;
+    var rotated = false;
+    while (k < 7 and !rotated) {
+        var testX = pieceX + kickX[k];
+        var testY = pieceY + kickY[k];
+        if (canPlace(currentType, testX, testY, targetRotation)) {
+            pieceX = testX;
+            pieceY = testY;
+            rotation = targetRotation;
+            lastActionWasRotation = true;
+            lastKickIndex = k;
+            lockTimer = 0.0;
+            rotated = true;
+        }
+        k = k + 1;
+    }
+    return rotated;
+}
+
+fun detectTSpin() {
+    if (currentType != 5 or !lastActionWasRotation) return 0;
+
+    var corners = 0;
+    var frontCorners = 0;
+    if (blockedAt(pieceX - 1, pieceY - 1)) corners = corners + 1;
+    if (blockedAt(pieceX + 1, pieceY - 1)) corners = corners + 1;
+    if (blockedAt(pieceX - 1, pieceY + 1)) corners = corners + 1;
+    if (blockedAt(pieceX + 1, pieceY + 1)) corners = corners + 1;
+
+    if (rotation == 0) {
+        if (blockedAt(pieceX - 1, pieceY - 1)) frontCorners = frontCorners + 1;
+        if (blockedAt(pieceX + 1, pieceY - 1)) frontCorners = frontCorners + 1;
+    } else if (rotation == 1) {
+        if (blockedAt(pieceX + 1, pieceY - 1)) frontCorners = frontCorners + 1;
+        if (blockedAt(pieceX + 1, pieceY + 1)) frontCorners = frontCorners + 1;
+    } else if (rotation == 2) {
+        if (blockedAt(pieceX - 1, pieceY + 1)) frontCorners = frontCorners + 1;
+        if (blockedAt(pieceX + 1, pieceY + 1)) frontCorners = frontCorners + 1;
+    } else {
+        if (blockedAt(pieceX - 1, pieceY - 1)) frontCorners = frontCorners + 1;
+        if (blockedAt(pieceX - 1, pieceY + 1)) frontCorners = frontCorners + 1;
+    }
+
+    if (corners >= 3) {
+        if (frontCorners == 2 or lastKickIndex == 4) return 2;
+        return 1;
+    }
+    return 0;
+}
+
+fun clearLines(spinType) {
+    var cleared = 0;
+    var y = ROWS - 1;
+    while (y >= 0) {
+        var full = true;
+        for (var x = 0; x < COLS; x++) {
+            if (board[y * COLS + x] == 0) full = false;
+        }
+        if (full) {
+            var row = y;
+            while (row > 0) {
+                for (var x = 0; x < COLS; x++) {
+                    board[row * COLS + x] = board[(row - 1) * COLS + x];
+                }
+                row = row - 1;
+            }
+            for (var x = 0; x < COLS; x++) board[x] = 0;
+            cleared = cleared + 1;
+        } else {
+            y = y - 1;
+        }
+    }
+
+    var points = 0;
+    var difficult = false;
+    if (spinType == 2) {
+        difficult = true;
+        if (cleared == 0) points = 400;
+        else if (cleared == 1) points = 800;
+        else if (cleared == 2) points = 1200;
+        else points = 1600;
+        lastClearText = "T-SPIN";
+    } else if (spinType == 1) {
+        difficult = true;
+        if (cleared == 0) points = 100;
+        else if (cleared == 1) points = 200;
+        else points = 400;
+        lastClearText = "T-SPIN MINI";
+    } else {
+        if (cleared == 1) points = 100;
+        else if (cleared == 2) points = 300;
+        else if (cleared == 3) points = 500;
+        else if (cleared == 4) points = 800;
+        lastClearText = "LOCK";
+        if (cleared == 4) difficult = true;
+    }
+
+    if (cleared > 0) {
+        if (difficult) {
+            if (backToBack) points = java.lang.Math.floor(points * 1.5);
+            backToBack = true;
+        } else {
+            backToBack = false;
+        }
+        combo = combo + 1;
+        score = score + points * level;
+        if (combo > 0) score = score + (50 * combo * level);
+        totalLines = totalLines + cleared;
+    } else {
+        combo = -1;
+        if (spinType > 0) score = score + points * level;
+    }
+
+    level = java.lang.Math.floor(totalLines / 10) + 1;
+    fallInterval = 0.8 - ((level - 1) * 0.06);
+    if (fallInterval < 0.08) fallInterval = 0.08;
+}
+
+fun lockPiece() {
+    var aboveTop = false;
+    var spinType = detectTSpin();
+    for (var c = 0; c < 4; c++) {
+        var x = pieceX + shapeX(currentType, rotation, c);
+        var y = pieceY + shapeY(currentType, rotation, c);
+        if (y < 0) {
+            aboveTop = true;
+        } else if (x >= 0 and x < COLS and y < ROWS) {
+            board[y * COLS + x] = currentType + 1;
+        }
+    }
+
+    if (aboveTop) {
+        gameOver = true;
+        lastClearText = "TOP OUT";
+    } else {
+        clearLines(spinType);
+        spawnNextPiece();
+    }
+}
+
+fun hardDrop() {
+    var distance = 0;
+    while (canPlace(currentType, pieceX, pieceY + 1, rotation)) {
+        pieceY = pieceY + 1;
+        distance = distance + 1;
+    }
+    score = score + distance * 2;
+    lockPiece();
+}
+
+fun holdPieceNow() {
+    if (holdUsed) return;
+    var oldType = currentType;
+    if (holdType < 0) {
+        holdType = oldType;
+        currentType = nextType;
+        nextType = takeNextPiece();
+    } else {
+        currentType = holdType;
+        holdType = oldType;
+    }
+    pieceX = 4;
+    pieceY = 1;
+    rotation = 0;
+    lastActionWasRotation = false;
+    lastKickIndex = 0;
+    lockTimer = 0.0;
+    holdUsed = true;
+    if (!canPlace(currentType, pieceX, pieceY, rotation)) {
+        gameOver = true;
+        lastClearText = "TOP OUT";
+    }
+}
+
+fun pollInput(dt) {
+    var restartDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_R) == GLFW.GLFW_PRESS;
+    if (restartDown and !previousRestart) resetGame();
+    previousRestart = restartDown;
+
+    var pauseDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_P) == GLFW.GLFW_PRESS;
+    if (pauseDown and !previousPause and !gameOver) paused = !paused;
+    previousPause = pauseDown;
+
+    if (paused or gameOver) return;
+
+    var leftDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT) == GLFW.GLFW_PRESS or GLFW.glfwGetKey(window, GLFW.GLFW_KEY_A) == GLFW.GLFW_PRESS;
+    var rightDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT) == GLFW.GLFW_PRESS or GLFW.glfwGetKey(window, GLFW.GLFW_KEY_D) == GLFW.GLFW_PRESS;
+    var downDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_DOWN) == GLFW.GLFW_PRESS or GLFW.glfwGetKey(window, GLFW.GLFW_KEY_S) == GLFW.GLFW_PRESS;
+    var cwDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS or GLFW.glfwGetKey(window, GLFW.GLFW_KEY_X) == GLFW.GLFW_PRESS;
+    var ccwDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_Z) == GLFW.GLFW_PRESS;
+    var hardDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
+    var holdDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_C) == GLFW.GLFW_PRESS;
+
+    if (leftDown) {
+        if (!previousLeft) {
+            movePiece(-1, 0);
+            leftRepeatTimer = 0.0;
+        } else {
+            leftRepeatTimer = leftRepeatTimer + dt;
+            if (leftRepeatTimer > 0.16) {
+                movePiece(-1, 0);
+                leftRepeatTimer = 0.045;
+            }
+        }
+    } else leftRepeatTimer = 0.0;
+
+    if (rightDown) {
+        if (!previousRight) {
+            movePiece(1, 0);
+            rightRepeatTimer = 0.0;
+        } else {
+            rightRepeatTimer = rightRepeatTimer + dt;
+            if (rightRepeatTimer > 0.16) {
+                movePiece(1, 0);
+                rightRepeatTimer = 0.045;
+            }
+        }
+    } else rightRepeatTimer = 0.0;
+
+    if (cwDown and !previousCW) rotatePiece(1);
+    if (ccwDown and !previousCCW) rotatePiece(-1);
+    if (hardDown and !previousHardDrop) hardDrop();
+    if (holdDown and !previousHold) holdPieceNow();
+
+    previousLeft = leftDown;
+    previousRight = rightDown;
+    previousCW = cwDown;
+    previousCCW = ccwDown;
+    previousHardDrop = hardDown;
+    previousHold = holdDown;
+
+    if (downDown) {
+        softDropTimer = softDropTimer + dt;
+        if (softDropTimer >= 0.035) {
+            softDropTimer = 0.0;
+            if (movePiece(0, 1)) score = score + 1;
+        }
+    } else softDropTimer = 0.0;
+}
+
+fun updateGame(dt) {
+    pollInput(dt);
+    if (paused or gameOver) return;
+
+    gravityTimer = gravityTimer + dt;
+    while (gravityTimer >= fallInterval) {
+        gravityTimer = gravityTimer - fallInterval;
+        if (canPlace(currentType, pieceX, pieceY + 1, rotation)) {
+            pieceY = pieceY + 1;
+        }
+    }
+
+    if (canPlace(currentType, pieceX, pieceY + 1, rotation)) {
+        lockTimer = 0.0;
+    } else {
+        lockTimer = lockTimer + dt;
+        if (lockTimer >= 0.45) lockPiece();
+    }
+}
+
+fun fillRect(x, y, w, h, r, g, b, a) {
+    GL11.glColor4f(r, g, b, a);
+    GL11.glBegin(GL11.GL_QUADS);
+    GL11.glVertex2f(x, y);
+    GL11.glVertex2f(x + w, y);
+    GL11.glVertex2f(x + w, y + h);
+    GL11.glVertex2f(x, y + h);
+    GL11.glEnd();
+}
+
+fun drawBlock(x, y, kind, size, originX, originY, alpha) {
+    var r = 0.3;
+    var g = 0.8;
+    var b = 0.9;
+    if (kind == 0) { r = 0.15; g = 0.82; b = 0.95; }
+    else if (kind == 1) { r = 0.25; g = 0.38; b = 0.96; }
+    else if (kind == 2) { r = 1.0; g = 0.55; b = 0.16; }
+    else if (kind == 3) { r = 0.96; g = 0.82; b = 0.20; }
+    else if (kind == 4) { r = 0.25; g = 0.82; b = 0.38; }
+    else if (kind == 5) { r = 0.67; g = 0.35; b = 0.92; }
+    else if (kind == 6) { r = 0.92; g = 0.25; b = 0.34; }
+
+    var px = originX + x * size;
+    var py = originY + y * size;
+    fillRect(px + 1, py + 1, size - 2, size - 2, r, g, b, alpha);
+    fillRect(px + 4, py + 4, size - 8, size - 8, r * 0.58, g * 0.58, b * 0.58, alpha);
+    fillRect(px + 4, py + 3, size - 8, 2, r, g, b, alpha);
+}
+
+fun drawPiece(kind, px, py, turn, size, originX, originY, alpha) {
+    for (var c = 0; c < 4; c++) {
+        var x = px + shapeX(kind, turn, c);
+        var y = py + shapeY(kind, turn, c);
+        if (y >= 0) drawBlock(x, y, kind, size, originX, originY, alpha);
+    }
+}
+
+fun drawPreview(kind, x, y, size) {
+    if (kind < 0) return;
+    for (var c = 0; c < 4; c++) {
+        var cx = shapeX(kind, 0, c) + 2;
+        var cy = shapeY(kind, 0, c) + 1;
+        drawBlock(cx, cy, kind, size, x, y, 1.0);
+    }
+}
+
+fun drawLetter(index, x, y, scale) {
+    for (var row = 0; row < 7; row++) {
+        var mask = FONT[index * 7 + row];
+        for (var col = 0; col < 5; col++) {
+            var bitValue = java.lang.Math.floor(mask / BIT_VALUES[col]);
+            var bit = bitValue - java.lang.Math.floor(bitValue / 2) * 2;
+            if (bit == 1) fillRect(x + col * scale, y + row * scale, scale - 1, scale - 1, 0.68, 0.77, 0.91, 1.0);
+        }
+    }
+}
+
+fun drawText(text, x, y, scale) {
+    for (var i = 0; i < text.length; i++) {
+        var code = java.lang.Character.codePointAt(text, i);
+        var index = code - 65;
+        if (index >= 0 and index < 26) drawLetter(index, x + i * 6 * scale, y, scale);
+    }
+}
+
+fun drawDigit(value, x, y, scale) {
+    for (var row = 0; row < 7; row++) {
+        var mask = DIGITS[value * 7 + row];
+        for (var col = 0; col < 5; col++) {
+            var bitValue = java.lang.Math.floor(mask / BIT_VALUES[col]);
+            var bit = bitValue - java.lang.Math.floor(bitValue / 2) * 2;
+            if (bit == 1) fillRect(x + col * scale, y + row * scale, scale - 1, scale - 1, 0.86, 0.91, 1.0, 1.0);
+        }
+    }
+}
+
+fun drawNumber(value, x, y, scale) {
+    var number = value;
+    if (number < 0) number = 0;
+    var divisor = 1;
+    while (number / divisor >= 10) divisor = divisor * 10;
+    var drawX = x;
+    while (divisor >= 1) {
+        var digitValue = java.lang.Math.floor(number / divisor);
+        var digit = digitValue - java.lang.Math.floor(digitValue / 10) * 10;
+        drawDigit(digit, drawX, y, scale);
+        drawX = drawX + (6 * scale);
+        number = number - java.lang.Math.floor(number / divisor) * divisor;
+        divisor = java.lang.Math.floor(divisor / 10);
+    }
+}
+
+fun drawGame() {
+    GL11.glClearColor(0.035, 0.045, 0.075, 1.0);
+    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+
+    // Main playfield and its subtle cell grid.
+    fillRect(BOARD_X - 5, BOARD_Y - 5, COLS * CELL + 10, ROWS * CELL + 10, 0.12, 0.16, 0.23, 1.0);
+    for (var y = 0; y < ROWS; y++) {
+        for (var x = 0; x < COLS; x++) {
+            var value = board[y * COLS + x];
+            if (value == 0) {
+                fillRect(BOARD_X + x * CELL + 1, BOARD_Y + y * CELL + 1, CELL - 2, CELL - 2, 0.075, 0.095, 0.14, 1.0);
+            } else {
+                drawBlock(x, y, value - 1, CELL, BOARD_X, BOARD_Y, 1.0);
+            }
+        }
+    }
+
+    if (!gameOver) {
+        var ghostY = pieceY;
+        while (canPlace(currentType, pieceX, ghostY + 1, rotation)) ghostY = ghostY + 1;
+        drawPiece(currentType, pieceX, ghostY, rotation, CELL, BOARD_X, BOARD_Y, 0.22);
+        drawPiece(currentType, pieceX, pieceY, rotation, CELL, BOARD_X, BOARD_Y, 1.0);
+    }
+
+    // Sidebar panels.
+    fillRect(395, 44, 440, 170, 0.09, 0.12, 0.19, 1.0);
+    fillRect(395, 230, 210, 150, 0.09, 0.12, 0.19, 1.0);
+    fillRect(625, 230, 210, 150, 0.09, 0.12, 0.19, 1.0);
+    fillRect(395, 395, 440, 210, 0.09, 0.12, 0.19, 1.0);
+
+    // Next and hold previews.
+    drawText("NEXT", 425, 60, 2);
+    drawPreview(nextType, 505, 75, 22);
+    drawText("HOLD", 655, 246, 2);
+    if (holdType >= 0) drawPreview(holdType, 735, 260, 22);
+
+    // Numeric HUD: score, level and cleared lines.
+    drawText("SCORE", 425, 420, 2);
+    drawNumber(score, 425, 445, 4);
+    drawText("LEVEL", 425, 480, 2);
+    drawNumber(level, 425, 505, 4);
+    drawText("LINES", 425, 540, 2);
+    drawNumber(totalLines, 425, 565, 4);
+    drawText("COMBO", 650, 420, 2);
+    drawText("B2B", 650, 465, 2);
+
+    // Combo and back-to-back indicators are represented by status bars.
+    if (combo > 0) fillRect(650, 450, combo * 12, 9, 0.25, 0.82, 0.70, 1.0);
+    if (backToBack) fillRect(650, 475, 120, 8, 0.85, 0.55, 0.95, 1.0);
+    if (lastActionWasRotation) fillRect(650, 500, 70, 6, 0.78, 0.45, 0.95, 1.0);
+
+    if (paused or gameOver) {
+        fillRect(BOARD_X, BOARD_Y + 230, COLS * CELL, 100, 0.015, 0.02, 0.04, 0.88);
+        if (gameOver) drawText("GAME OVER", BOARD_X + 65, BOARD_Y + 250, 2);
+        else drawText("PAUSED", BOARD_X + 92, BOARD_Y + 250, 2);
+        drawText("PRESS R TO RESTART", BOARD_X + 34, BOARD_Y + 280, 1);
+    }
+}
+
+fun main() {
+    if (!GLFW.glfwInit()) {
+        print "GLFW initialization failed. Check LWJGL natives and your desktop session.";
+        return;
+    }
+    defer GLFW.glfwTerminate();
+
+    // OpenGL 2.1 keeps the immediate-mode renderer available.
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 2);
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 1);
+    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_FALSE);
+
+    window = GLFW.glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, "YouMeKa Tetris with T-Spins", 0, 0);
+    if (window == 0) {
+        print "Could not create the Tetris window.";
+        return;
+    }
+    defer GLFW.glfwDestroyWindow(window);
+
+    GLFW.glfwMakeContextCurrent(window);
+    GLFW.glfwSwapInterval(1);
+    GL.createCapabilities();
+
+    GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+    GL11.glMatrixMode(GL11.GL_PROJECTION);
+    GL11.glLoadIdentity();
+    GL11.glOrtho(0, WINDOW_WIDTH, WINDOW_HEIGHT, 0, -1, 1);
+    GL11.glMatrixMode(GL11.GL_MODELVIEW);
+    GL11.glLoadIdentity();
+    GL11.glDisable(GL11.GL_DEPTH_TEST);
+    GL11.glEnable(GL11.GL_BLEND);
+    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+
+    resetGame();
+    var previousTime = GLFW.glfwGetTime();
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        var now = GLFW.glfwGetTime();
+        var dt = now - previousTime;
+        previousTime = now;
+        if (dt > 0.1) dt = 0.1;
+
+        updateGame(dt);
+        drawGame();
+
+        var state = "PLAYING";
+        if (paused) state = "PAUSED";
+        if (gameOver) state = "GAME OVER - press R to restart";
+        GLFW.glfwSetWindowTitle(window, "YouMeKa Tetris | " + state + " | Score " + str(score) + " | Lines " + str(totalLines) + " | Level " + str(level) + " | " + lastClearText + " | Arrows/A-D move, Z/X rotate, Space drop, C hold, P pause");
+
+        GLFW.glfwSwapBuffers(window);
+        GLFW.glfwPollEvents();
+    }
+}
+
+main();
