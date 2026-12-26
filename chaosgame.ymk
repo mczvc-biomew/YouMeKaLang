@@ -1,0 +1,278 @@
+// Colorized, stationary Clifford-Pickover Attractor, ported from chaosgame.cpp.
+// YouMeKa + LWJGL 3.3.6. Requires a desktop OpenGL 3.3 context.
+// The attractor is never rotated; point colors come from a spectral shader palette.
+// Controls: SPACE pause/resume, LEFT/RIGHT change parameter a,
+// UP/DOWN change parameter c, R reset parameters, ESC exit.
+
+var GLFW = lwjgl.glfw.GLFW;
+var GLFWErrorCallback = lwjgl.glfw.GLFWErrorCallback;
+var GL = lwjgl.opengl.GL;
+var GL11 = lwjgl.opengl.GL11;
+var GL15 = lwjgl.opengl.GL15;
+var GL20 = lwjgl.opengl.GL20;
+var GL30 = lwjgl.opengl.GL30;
+var MemoryUtil = lwjgl.system.MemoryUtil;
+
+var WINDOW_WIDTH = 900;
+var WINDOW_HEIGHT = 900;
+
+// The original C++ build defaults to 110240 * 3 points. This port keeps
+// 110240 visible points but generates them in small batches so the interpreted
+// loop stays responsive. Increase PARTICLE_COUNT on faster machines.
+var PARTICLE_COUNT = 110240;
+var BATCH_SIZE = 8192;
+
+var BASE_A = -0.976918;
+var BASE_B = 2.870979;
+var BASE_C = 0.718145;
+var BASE_D = 0.642928;
+
+var a = BASE_A;
+var b = BASE_B;
+var c = BASE_C;
+var d = BASE_D;
+
+var attractorX = 0.1;
+var attractorY = 0.1;
+var parameterAOffset = 0.0;
+var parameterCOffset = 0.0;
+var paused = false;
+
+// These match the coordinate mapping used by the original C++ program.
+var minX = 0.5;
+var maxX = 3.0;
+var minY = 1.35;
+var maxY = 3.5;
+var viewWidth = 0.7;
+var viewHeight = 1.35;
+var scaleX = (viewWidth * 2.0) / (maxX - minX);
+var scaleY = viewHeight / (maxY - minY);
+// Color is derived per point from its stable vertex index and position.
+// The geometry is passed through unchanged: there is deliberately no angle
+// uniform or rotation transform, so the attractor never spins on screen.
+var VERTEX_SHADER_SOURCE = "#version 330 core\nlayout(location = 0) in vec2 a_position;\nout vec3 v_color;\nvec3 palette(float t) {\n    return 0.5 + 0.5 * cos(6.2831853 * (t + vec3(0.0, 0.3333333, 0.6666667)));\n}\nvoid main() {\n    gl_Position = vec4(a_position, 0.0, 1.0);\n    float phase = fract(float(gl_VertexID) * 0.0017 + dot(a_position, vec2(0.13, 0.21)) * 0.08);\n    v_color = palette(phase);\n}\n";
+
+// Procedural soft glow with the per-point spectral color passed from the
+// vertex shader. Additive blending makes dense regions naturally brighter.
+var FRAGMENT_SHADER_SOURCE = "#version 330 core\nin vec3 v_color;\nout vec4 fragColor;\nvoid main() {\n    vec2 q = gl_PointCoord - vec2(0.5);\n    float r = length(q) * 2.0;\n    float halo = exp(-5.0 * r * r);\n    float core = exp(-26.0 * r * r);\n    vec3 color = v_color * (0.72 + 0.58 * halo) + vec3(0.38, 0.48, 0.68) * core;\n    fragColor = vec4(color, halo * 0.78);\n}\n";
+
+fun compileShader(shaderType, sourceText) {
+    var shader = GL20.glCreateShader(shaderType);
+    GL20.glShaderSource(shader, sourceText);
+    GL20.glCompileShader(shader);
+
+    if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == 0) {
+        print "Shader compilation failed:";
+        print GL20.glGetShaderInfoLog(shader);
+        GL20.glDeleteShader(shader);
+        return 0;
+    }
+
+    return shader;
+}
+
+fun createShaderProgram() {
+    var vertexShader = compileShader(GL20.GL_VERTEX_SHADER, VERTEX_SHADER_SOURCE);
+    if (vertexShader == 0) return 0;
+
+    var fragmentShader = compileShader(GL20.GL_FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
+    if (fragmentShader == 0) {
+        GL20.glDeleteShader(vertexShader);
+        return 0;
+    }
+
+    var program = GL20.glCreateProgram();
+    GL20.glAttachShader(program, vertexShader);
+    GL20.glAttachShader(program, fragmentShader);
+    GL20.glLinkProgram(program);
+
+    GL20.glDeleteShader(vertexShader);
+    GL20.glDeleteShader(fragmentShader);
+
+    if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == 0) {
+        print "Shader program linking failed:";
+        print GL20.glGetProgramInfoLog(program);
+        GL20.glDeleteProgram(program);
+        return 0;
+    }
+
+    return program;
+}
+
+// Continue the orbit from its previous endpoint, just like the C++ step().
+// Every generated vertex is a point on the Clifford attractor:
+//   x' = sin(y*b) + c*sin(x*b)
+//   y' = sin(x*a) + d*sin(y*a)
+fun fillAttractor(buffer, pointCount) {
+    var i = 0;
+
+    buffer.clear();
+
+    while (i < pointCount) {
+        var nextX = Math.sin(attractorY * b) + c * Math.sin(attractorX * b);
+        var nextY = Math.sin(attractorX * a) + d * Math.sin(attractorY * a);
+
+        attractorX = nextX;
+        attractorY = nextY;
+
+        // Preserve the original C++ view transform.
+        var px = (attractorX - minX + 0.5) * scaleX;
+        var py = ((attractorY - minY + 0.5) * scaleY) + 0.5;
+
+        buffer.put(px);
+        buffer.put(py);
+        i = i + 1;
+    }
+
+    buffer.flip();
+}
+
+fun main() {
+    var errorCallback = GLFWErrorCallback.createPrint(java.lang.System.err);
+    defer errorCallback.free();
+    GLFW.glfwSetErrorCallback(errorCallback);
+
+    if (!GLFW.glfwInit()) {
+        print "GLFW initialization failed. Check the display session and LWJGL native JARs.";
+        return;
+    }
+    defer GLFW.glfwTerminate();
+
+    GLFW.glfwDefaultWindowHints();
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 3);
+    GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE);
+    GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT, GLFW.GLFW_TRUE);
+    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_FALSE);
+
+    var window = GLFW.glfwCreateWindow(
+        WINDOW_WIDTH,
+        WINDOW_HEIGHT,
+        "YouMeKa - Clifford Pickover Attractor",
+        0,
+        0
+    );
+
+    if (window == 0) {
+        print "Could not create the GLFW window.";
+        return;
+    }
+    defer GLFW.glfwDestroyWindow(window);
+
+    GLFW.glfwMakeContextCurrent(window);
+    GLFW.glfwSwapInterval(1);
+    GL.createCapabilities();
+
+    GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+    GL11.glClearColor(0.008, 0.012, 0.035, 1.0);
+    GL11.glEnable(GL11.GL_BLEND);
+    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+    GL11.glPointSize(2.0);
+
+    var program = createShaderProgram();
+    if (program == 0) return;
+    defer GL20.glDeleteProgram(program);
+
+    var vao = GL30.glGenVertexArrays();
+    defer GL30.glDeleteVertexArrays(vao);
+
+    var vbo = GL15.glGenBuffers();
+    defer GL15.glDeleteBuffers(vbo);
+
+    GL30.glBindVertexArray(vao);
+    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+    GL15.glBufferData(
+        GL15.GL_ARRAY_BUFFER,
+        PARTICLE_COUNT * 2 * 4,
+        GL15.GL_DYNAMIC_DRAW
+    );
+    GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 0, 0);
+    GL20.glEnableVertexAttribArray(0);
+
+    var points = MemoryUtil.memAllocFloat(BATCH_SIZE * 2);
+    defer MemoryUtil.memFree(points);
+
+    var lastTime = GLFW.glfwGetTime();
+    var previousSpaceDown = false;
+    var previousResetDown = false;
+    var activePoints = 0;
+    var writePoint = 0;
+
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        var currentTime = GLFW.glfwGetTime();
+        var deltaTime = currentTime - lastTime;
+        lastTime = currentTime;
+        if (deltaTime > 0.05) deltaTime = 0.05;
+
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS) {
+            GLFW.glfwSetWindowShouldClose(window, true);
+        }
+
+        var spaceDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
+        if (spaceDown and !previousSpaceDown) {
+            paused = !paused;
+        }
+        previousSpaceDown = spaceDown;
+
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT) == GLFW.GLFW_PRESS) {
+            parameterAOffset = parameterAOffset - deltaTime * 0.8;
+        }
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT) == GLFW.GLFW_PRESS) {
+            parameterAOffset = parameterAOffset + deltaTime * 0.8;
+        }
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS) {
+            parameterCOffset = parameterCOffset + deltaTime * 0.4;
+        }
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_DOWN) == GLFW.GLFW_PRESS) {
+            parameterCOffset = parameterCOffset - deltaTime * 0.4;
+        }
+        var resetDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_R) == GLFW.GLFW_PRESS;
+        if (resetDown and !previousResetDown) {
+            parameterAOffset = 0.0;
+            parameterCOffset = 0.0;
+            activePoints = 0;
+            writePoint = 0;
+            attractorX = 0.1;
+            attractorY = 0.1;
+        }
+        previousResetDown = resetDown;
+
+        if (!paused) {
+            a = BASE_A + Math.sin(currentTime * 0.12) * 0.35 + parameterAOffset;
+            c = BASE_C + parameterCOffset;
+
+            var batchCount = BATCH_SIZE;
+            if (writePoint + batchCount > PARTICLE_COUNT) {
+                batchCount = PARTICLE_COUNT - writePoint;
+            }
+
+            if (batchCount > 0) {
+                fillAttractor(points, batchCount);
+                GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+                GL15.glBufferSubData(
+                    GL15.GL_ARRAY_BUFFER,
+                    writePoint * 2 * 4,
+                    points
+                );
+
+                writePoint = writePoint + batchCount;
+                if (writePoint >= PARTICLE_COUNT) writePoint = 0;
+
+                if (activePoints < PARTICLE_COUNT) {
+                    activePoints = activePoints + batchCount;
+                    if (activePoints > PARTICLE_COUNT) activePoints = PARTICLE_COUNT;
+                }
+            }
+        }
+
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+        GL20.glUseProgram(program);
+        GL30.glBindVertexArray(vao);
+        GL11.glDrawArrays(GL11.GL_POINTS, 0, activePoints);
+
+        GLFW.glfwSwapBuffers(window);
+        GLFW.glfwPollEvents();
+    }
+}
+
+main();
