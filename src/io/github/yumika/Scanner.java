@@ -18,6 +18,7 @@ class Scanner {
     keywords.put("case", CASE);
     keywords.put("catch", CATCH);
     keywords.put("class", CLASS);
+    keywords.put("defer", DEFER);
     keywords.put("else", ELSE);
     keywords.put("false", FALSE);
     keywords.put("fun", FUN);
