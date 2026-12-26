@@ -1,0 +1,7 @@
+// LWJGL runtime smoke test. Requires lwjgl, lwjgl-glfw and platform natives.
+var GLFW = lwjgl.glfw.GLFW;
+
+print "LWJGL GLFW version: ";
+print GLFW.glfwGetVersionString();
+print "GLFW constant GLFW_TRUE: ";
+print GLFW.GLFW_TRUE;
