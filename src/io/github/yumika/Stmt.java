@@ -9,6 +9,7 @@ abstract class Stmt {
     R visitCaseStmt(Case stmt);
     R visitClassStmt(Class stmt);
     R visitDestructuringVarStmt(DestructuringVarStmt stmt);
+    R visitDeferStmt(Defer stmt);
     R visitExpressionStmt(Expression stmt);
     R visitForStmt(For stmt);
     R visitForEachStmt(ForEach stmt);
@@ -106,6 +107,15 @@ abstract class Stmt {
 
     final List<DestructuringField> fields;
     final Expr initializer;
+  }
+
+  static class Defer extends Stmt {
+    Defer(Stmt statement) { this.statement = statement; }
+
+    @Override
+    <R> R accept(Visitor<R> visitor) { return visitor.visitDeferStmt(this); }
+
+    final Stmt statement;
   }
 
   static class Expression extends Stmt {
