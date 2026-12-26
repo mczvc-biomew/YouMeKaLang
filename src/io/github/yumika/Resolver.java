@@ -116,6 +116,13 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   }
 
   @Override
+  public Void visitDeferStmt(Stmt.Defer stmt) {
+    resolve(stmt.statement);
+    return null;
+  }
+
+
+  @Override
   public Void visitDestructuringVarStmt(Stmt.DestructuringVarStmt stmt){
     // First resolve the initializer expression
     resolve(stmt.initializer);
@@ -660,6 +667,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     for (int i = scopes.size() - 1; i >= 0; i--) {
       if (scopes.get(i).containsKey(name.lexeme)) {
         interpreter.resolve(expr, scopes.size() - i);
+        return;
       }
     }
   }
