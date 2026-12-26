@@ -27,6 +27,7 @@ public class Interpreter implements
   private List<Stmt> pausedStatements = null;
   private int pausedIndex = 0;
   private boolean paused = false;
+  private Environment pausedEnvironment = null;
 
 
   private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(2,
@@ -50,8 +51,20 @@ public class Interpreter implements
     environment = globals;
   }
 
+  // A generator gets its own execution environment but must retain the
+  // resolved Expr -> lexical-distance table and the real global environment.
+  Interpreter(Interpreter parent, Environment env) {
+    this.globals = parent.globals;
+    this.environment = env;
+    this.locals.putAll(parent.locals);
+  }
+
   void initJavaPackage(Environment globals) {
     globals.define("java", new JavaPackage("java"));
+    // LWJGL is exposed through the normal Java reflection bridge. The
+    // libraries are optional at compile time and must be on the runtime classpath.
+    globals.define("org", new JavaPackage("org"));
+    globals.define("lwjgl", new JavaPackage("org.lwjgl"));
     globals.define("Math", new YmkMath(this));
   }
 
@@ -120,6 +133,8 @@ public class Interpreter implements
       }
     } catch (RuntimeError error) {
       YouMeKa.runtimeError(error);
+    } finally {
+      runDefers(globals);
     }
   }
 
@@ -128,6 +143,10 @@ public class Interpreter implements
   // Statements and State execute
   void execute(Stmt stmt) {
     stmt.accept(this);
+  }
+
+  boolean isExecutionPaused() {
+    return paused;
   }
 
   // Resolving and Binding resolve
@@ -181,6 +200,7 @@ public class Interpreter implements
   void executeBlock(List<Stmt> statements,
                    Environment environment) {
     Environment previous = this.environment;
+    boolean suspended = false;
     try {
       this.environment = environment;
 
@@ -192,6 +212,8 @@ public class Interpreter implements
           pausedStatements = statements;
           pausedIndex = i + 1;
           paused = true;
+          pausedEnvironment = environment;
+          suspended = true;
           throw yield;
         }
       }
@@ -199,9 +221,13 @@ public class Interpreter implements
       // Finished execution normally
       paused = false;
       pausedStatements = null;
+      pausedEnvironment = null;
 
     } finally {
       this.environment = previous;
+      // Yield suspends a generator; its defers remain pending until it
+      // completes or returns. All other exits unwind this scope.
+      if (!suspended) runDefers(environment);
     }
   }
 
@@ -403,33 +429,62 @@ public class Interpreter implements
   }
 
   @Override
+  public Void visitDeferStmt(Stmt.Defer stmt) {
+    environment.defer(stmt.statement);
+    return null;
+  }
+
+  /**
+   * Run the deferred statements belonging to one environment, in LIFO order.
+   * The deferred code executes while that environment is the active one.
+   */
+  void runDefers(Environment scope) {
+    Environment previous = environment;
+    RuntimeException firstFailure = null;
+    try {
+      environment = scope;
+      while (scope.hasDeferred()) {
+        Stmt deferred = scope.popDeferred();
+        try {
+          execute(deferred);
+        } catch (RuntimeException error) {
+          if (firstFailure == null) firstFailure = error;
+          else firstFailure.addSuppressed(error);
+        }
+      }
+    } finally {
+      environment = previous;
+    }
+    if (firstFailure != null) throw firstFailure;
+  }
+
+  @Override
   public Void visitForStmt(Stmt.For stmt) {
     // New scope for the for-loop
     beginScope();
+    Environment loopScope = environment;
 
+    try {
+      // Execute initializer
+      if (stmt.initializer != null) execute(stmt.initializer);
 
-    // Execute initializer
-    if (stmt.initializer != null) {
-      execute(stmt.initializer);
-    }
+      while (stmt.condition == null || isTruthy(evaluate(stmt.condition))) {
+        // Execute loop body
+        try {
+          execute(stmt.body);
+        } catch (Stmt.Break e) {
+          break;
+        } catch (Stmt.Continue e) {
+          // Continue with the increment expression.
+          // Fall through to increment
+        }
 
-    while (stmt.condition == null || isTruthy(evaluate(stmt.condition))) {
-      // Execute loop body
-      try {
-        execute(stmt.body);
-      } catch (Stmt.Break e) {
-        break;
-      } catch (Stmt.Continue e) {
-        // Fall through to increment
+        if (stmt.increment != null) evaluate(stmt.increment);
       }
-
-      // Execute increment
-      if (stmt.increment != null) {
-        evaluate(stmt.increment);
-      }
+    } finally {
+      runDefers(loopScope);
+      endScope();
     }
-
-    endScope();
     return null;
   }
 
@@ -1009,14 +1064,14 @@ public class Interpreter implements
       kwargs.put(entry.getKey(), evaluate(entry.getValue()));
     }
 
-    if (callee instanceof JavaClassWrapper) {
-      return ((JavaClassWrapper) callee).call(args);
+    if (callee instanceof JavaClassWrapper javaClass) {
+      return javaClass.call(this, args);
     }
-    if (callee instanceof JavaInstanceMethod) {
-      return ((JavaInstanceMethod) callee).call(args);
+    if (callee instanceof JavaInstanceMethod javaMethod) {
+      return javaMethod.call(this, args);
     }
-    if (callee instanceof JavaStaticMethod) {
-      return ((JavaStaticMethod) callee).call(args);
+    if (callee instanceof JavaStaticMethod javaMethod) {
+      return javaMethod.call(this, args);
     }
 
     // check-is-callable
@@ -1125,7 +1180,7 @@ public class Interpreter implements
       switch (expr.name.lexeme) {
 
         case "length":
-          return str.length();
+          return (double) str.length();
         case "upper":
           return new YmkNativeFunction("upper", 0,
               (interpreter, args) -> str.toUpperCase());
