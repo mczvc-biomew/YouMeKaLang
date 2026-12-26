@@ -61,6 +61,11 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   }
 
   @Override
+  public String visitDeferStmt(Stmt.Defer stmt) {
+    return "(defer " + stmt.statement.accept(this) + ")";
+  }
+
+  @Override
   public String visitExpressionStmt(Stmt.Expression stmt) { return parenthesize(";", stmt.expression) ; }
 
   @Override
