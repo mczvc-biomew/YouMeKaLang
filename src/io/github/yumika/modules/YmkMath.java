@@ -30,6 +30,8 @@ public class YmkMath extends YmkInstance {
     this.set(new Token(TokenType.IDENTIFIER, "E", null, 0, 0), Math.E, interpreter);
 
     defineFunction("sqrt", 1, (_interpreter, args) -> Math.sqrt(toDouble(args, 0)), interpreter);
+    defineFunction("sin", 1, (_interpreter, args) -> Math.sin(toDouble(args, 0)), interpreter);
+    defineFunction("cos", 1, (_interpreter, args) -> Math.cos(toDouble(args, 0)), interpreter);
     defineFunction("pow", 2, (_interpreter, args) -> Math.pow(toDouble(args, 0), toDouble(args, 1)), interpreter);
     defineFunction("abs", 1, (_interpreter, args) -> Math.abs(toDouble(args, 0)), interpreter);
     defineFunction("floor", 1, (_interpreter, args) -> Math.floor(toDouble(args, 0)), interpreter);
