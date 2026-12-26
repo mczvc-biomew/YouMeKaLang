@@ -1,5 +1,6 @@
 package io.github.yumika;
 
+import io.github.yumika.javainterop.JavaInstanceWrapper;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +62,42 @@ public class Builtins {
     builtins.set("isNumber", interpreter.isTypeOf(Double.class), interpreter);
     builtins.set("isString", interpreter.isTypeOf(String.class), interpreter);
     builtins.set("isBoolean", interpreter.isTypeOf(Boolean.class), interpreter);
-    builtins.set("isArray", interpreter.isTypeOf(List.class), interpreter);
+    builtins.set("isArray", new YmkCallable() {
+      @Override
+      public int arity() { return 1; }
+
+      @Override
+      public Object call(Interpreter interpreter, List<Object> arguments, Map<String, Object> kwargs) {
+        Object value = arguments.get(0);
+        return value instanceof List<?> || (value instanceof JavaInstanceWrapper wrapper && wrapper.isArray());
+      }
+
+      @Override
+      public String toString() { return "<native fn isArray>"; }
+    }, interpreter);
+
+    // Primitive float[] is used by the renderer for indexed writes and a
+    // single bulk FloatBuffer.put(float[]) call each frame.
+    builtins.set("floatArray", new YmkCallable() {
+      @Override
+      public int arity() { return 1; }
+
+      @Override
+      public Object call(Interpreter interpreter, List<Object> arguments, Map<String, Object> kwargs) {
+        Object argument = arguments.get(0);
+        if (!(argument instanceof Number number)) {
+          throw new RuntimeError(null, "floatArray(size) expects a numeric size.");
+        }
+        int size = number.intValue();
+        if (size < 0 || size > 20_000_000) {
+          throw new RuntimeError(null, "floatArray(size) size must be between 0 and 20000000.");
+        }
+        return new JavaInstanceWrapper(new float[size]);
+      }
+
+      @Override
+      public String toString() { return "<native fn floatArray>"; }
+    }, interpreter);
     builtins.set("isFunction", interpreter.isTypeOfFunction(), interpreter);
     builtins.set("isObject", interpreter.isTypeOf(YmkInstance.class), interpreter);
     builtins.set("str", new YmkCallable() {
@@ -103,6 +139,8 @@ public class Builtins {
           return (double) string.length();
         } else if (arguments.get(0) instanceof Map<?, ?> map) {
           return (double) map.size();
+        } else if (arguments.get(0) instanceof JavaInstanceWrapper wrapper && wrapper.isArray()) {
+          return (double) wrapper.arrayLength();
         } else {
           throw new RuntimeError(null, "Argument doesn't have a length.");
         }
