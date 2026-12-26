@@ -1,5 +1,7 @@
 package io.github.yumika.javainterop;
 
+import io.github.yumika.Interpreter;
+
 import java.lang.reflect.*;
 import java.util.*;
 
@@ -10,28 +12,35 @@ public class JavaClassWrapper {
     this.javaClass = cls;
   }
 
-  public Object call(List<Object> args) {
-    for (Constructor<?> ctor : javaClass.getConstructors()) {
-      if (ctor.getParameterCount() == args.size()) {
-        try {
-          return new JavaInstanceWrapper(ctor.newInstance(args.toArray()));
-        } catch (Exception ignored) {}
-      }
+  public Object call(Interpreter interpreter, List<Object> args) {
+    List<Constructor<?>> constructors = Arrays.asList(javaClass.getConstructors());
+    Constructor<?> constructor = JavaInterop.selectConstructor(constructors, args, interpreter);
+    if (constructor == null) {
+      throw new RuntimeException("No suitable constructor for " + javaClass.getName()
+          + " with " + args.size() + " argument(s).");
     }
-    throw new RuntimeException("No suitable constructor for: " + javaClass.getName());
+    return JavaInterop.construct(constructor, args, interpreter);
   }
 
   public Object get(String name) {
-    try {
-      Method method = javaClass.getMethod(name);
-      return new JavaStaticMethod(javaClass, name);
-    } catch (NoSuchMethodException e) {
-      try {
-        Field field = javaClass.getField(name);
-        return field.get(null);
-      } catch (Exception ex) {
-        throw new RuntimeException("No such static member: " + name);
+    List<Method> methods = new ArrayList<>();
+    for (Method method : javaClass.getMethods()) {
+      if (method.getName().equals(name) && Modifier.isStatic(method.getModifiers())) {
+        methods.add(method);
       }
+    }
+    if (!methods.isEmpty()) return new JavaStaticMethod(javaClass, name, methods);
+
+    try {
+      Field field = javaClass.getField(name);
+      if (!Modifier.isStatic(field.getModifiers())) {
+        throw new RuntimeException("Member is not static: " + javaClass.getName() + "." + name);
+      }
+      return JavaInterop.wrap(field.get(null));
+    } catch (NoSuchFieldException e) {
+      throw new RuntimeException("No such static member: " + javaClass.getName() + "." + name);
+    } catch (IllegalAccessException e) {
+      throw new RuntimeException("Cannot access static member: " + javaClass.getName() + "." + name, e);
     }
   }
 
