@@ -60,6 +60,9 @@ public class Interpreter implements
   }
 
   void initJavaPackage(Environment globals) {
+    // Load optional libraries supplied beside the executable or through
+    // -Dymk.classpath / YMK_CLASSPATH before resolving Java package paths.
+    JavaPackage.installExternalClassPath();
     globals.define("java", new JavaPackage("java"));
     // LWJGL is exposed through the normal Java reflection bridge. The
     // libraries are optional at compile time and must be on the runtime classpath.
@@ -1072,6 +1075,14 @@ public class Interpreter implements
     }
     if (callee instanceof JavaStaticMethod javaMethod) {
       return javaMethod.call(this, args);
+    }
+    if (callee instanceof JavaPackage javaPackage) {
+      throw new RuntimeError(expr.paren,
+          "Cannot call unresolved Java package '" + javaPackage.getPackageName() + "'. "
+              + "The Java class was not found. For an executable JAR, put dependency JARs in a "
+              + "sibling lib/ directory or launch with -Dymk.classpath=lib/* before -jar. "
+              + "For LWJGL 3.3.6 include lwjgl, lwjgl-glfw, lwjgl-opengl, and matching natives. "
+              + JavaPackage.classPathDiagnostic());
     }
 
     // check-is-callable
