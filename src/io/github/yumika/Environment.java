@@ -1,5 +1,7 @@
 package io.github.yumika;
 
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.BiConsumer;
@@ -7,6 +9,13 @@ import java.util.function.BiConsumer;
 class Environment {
   final Environment enclosing;
   private final Map<String, Object> values = new HashMap<>();
+  private final Deque<Stmt> deferred = new ArrayDeque<>();
+
+  void defer(Stmt statement) { deferred.push(statement); }
+
+  Stmt popDeferred() { return deferred.pollFirst(); }
+
+  boolean hasDeferred() { return !deferred.isEmpty(); }
 
   Environment() { enclosing = null; }
 
@@ -83,6 +92,15 @@ class Environment {
   }
 
   Object getAt(int distance, String name) { return ancestor(distance, name).values.get(name); }
+
+  private Environment ancestorAt(int distance) {
+    Environment target = this;
+    for (int i = 0; i < distance; i++) {
+      if (target == null) return null;
+      target = target.enclosing;
+    }
+    return target;
+  }
 
   void assignAt(int distance, Token name, Object value) { ancestor(distance, name.lexeme).values.put(name.lexeme, value); }
   void assignAt(int distance, String name, Object value) { ancestor(distance, name).values.put(name, value); }
