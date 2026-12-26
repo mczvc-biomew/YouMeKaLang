@@ -98,11 +98,11 @@ public class Builtins {
       @Override
       public Object call(Interpreter interpreter, List<Object> arguments, Map<String, Object> kwargs) {
         if (arguments.get(0) instanceof List<?> list) {
-          return list.size();
+          return (double) list.size();
         } else if (arguments.get(0) instanceof String string) {
-          return string.length();
+          return (double) string.length();
         } else if (arguments.get(0) instanceof Map<?, ?> map) {
-          return map.size();
+          return (double) map.size();
         } else {
           throw new RuntimeError(null, "Argument doesn't have a length.");
         }
