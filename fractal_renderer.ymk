@@ -1,0 +1,248 @@
+// Bubble Universe 3.2 / Paul Dunn-style fractal renderer
+// Ported from Egg2D + SDL2/OpenGL to YouMeKa + LWJGL 3.3.6.
+// The particle recurrence, coordinate transform, and time progression mirror
+// src/fractal_renderer.cpp. The missing pbcolor.hpp palette is approximated
+// by a smooth cyclic RGB cosine palette.
+
+var GLFW = lwjgl.glfw.GLFW;
+var GLFWErrorCallback = lwjgl.glfw.GLFWErrorCallback;
+var GL = lwjgl.opengl.GL;
+var GL11 = lwjgl.opengl.GL11;
+var GL15 = lwjgl.opengl.GL15;
+var GL20 = lwjgl.opengl.GL20;
+var GL30 = lwjgl.opengl.GL30;
+var MemoryUtil = lwjgl.system.MemoryUtil;
+var Files = java.nio.file.Files;
+var Path = java.nio.file.Path;
+
+var WINDOW_WIDTH = 1400;
+var WINDOW_HEIGHT = 750;
+var WINDOW_TITLE = "YouMeKa - Bubble Universe Fractal Renderer";
+
+// Original renderer uses 20,666 points per frame.
+// Lower this (for example, 8192) on slower interpreter/CPU combinations.
+var NUM_PARTICLES = 20666;
+var FLOATS_PER_PARTICLE = 2; // x, y; color is generated in the vertex shader
+
+// Original fractal parameters from fractal_renderer.cpp.
+var x = 0.0;
+var y = 0.0;
+var t = 3.0;
+var colorTime = 3.0;
+var paused = false;
+
+var WIDTH = 0.7;
+var HEIGHT = 3.5;
+var ASPECT = 1440.0 / 900.0;
+var MIN_X = 0.5;
+var MIN_Y = (MIN_X + 0.5) * ASPECT;
+var MAX_X = 5.5;
+var MAX_Y = (MAX_X + 0.5) * ASPECT;
+var CAW = MAX_X - MIN_X;
+var CAH = MAX_Y - MIN_Y;
+var DAW = WIDTH * 2.0 / CAW;
+var DAH = HEIGHT / CAH;
+var PHI = (1.0 + Math.sqrt(5.0)) / 2.0;
+var PI = Math.PI;
+
+fun compileShader(shaderType, shaderSource, label) {
+    var shader = GL20.glCreateShader(shaderType);
+    GL20.glShaderSource(shader, shaderSource);
+    GL20.glCompileShader(shader);
+
+    if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == 0) {
+        print label + " shader compilation failed:";
+        print GL20.glGetShaderInfoLog(shader);
+        GL20.glDeleteShader(shader);
+        return 0;
+    }
+
+    return shader;
+}
+
+fun createProgram(vertexSource, fragmentSource) {
+    var vertexShader = compileShader(GL20.GL_VERTEX_SHADER, vertexSource, "Vertex");
+    if (vertexShader == 0) return 0;
+    defer GL20.glDeleteShader(vertexShader);
+
+    var fragmentShader = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentSource, "Fragment");
+    if (fragmentShader == 0) return 0;
+    defer GL20.glDeleteShader(fragmentShader);
+
+    var program = GL20.glCreateProgram();
+    GL20.glAttachShader(program, vertexShader);
+    GL20.glAttachShader(program, fragmentShader);
+    GL20.glLinkProgram(program);
+
+    if (GL20.glGetProgrami(program, GL20.GL_LINK_STATUS) == 0) {
+        print "Shader program linking failed:";
+        print GL20.glGetProgramInfoLog(program);
+        GL20.glDeleteProgram(program);
+        return 0;
+    }
+
+    return program;
+}
+
+fun updateParticles(vertexData) {
+    colorTime = t;
+    var j = 0.0;
+
+    for (var i = 0; i < NUM_PARTICLES; i++) {
+        // Paul Dunn's Bubble Universe recurrence.
+        var u = Math.sin(i + y) + Math.sin(j / (NUM_PARTICLES * PI) + x);
+        var v = Math.cos(i + y) + Math.cos(j / (NUM_PARTICLES * PI) + x);
+
+        x = u + t;
+        y = v + t;
+
+        // Match the original renderer's normalized coordinate transform.
+        var pointX = (u - MIN_X + 0.5) * DAW;
+        var pointY = (v - MIN_Y + 0.5) * DAH + 0.5;
+
+        // Color is generated in the vertex shader from gl_VertexID and
+        // colorTime, preserving the original hue-driving expression.
+        var offset = i * FLOATS_PER_PARTICLE;
+        vertexData[offset] = pointX;
+        vertexData[offset + 1] = pointY;
+
+        j = j + t;
+    }
+
+    // Original renderer advances t once after a complete particle batch.
+    t = t + 1.0 / 600.0;
+}
+
+fun renderFrame(window, program, timeLocation, vao, vbo, vertexData, uploadBuffer) {
+    if (paused) return;
+
+    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+
+    updateParticles(vertexData);
+
+    // The float[] is passed as one bulk FloatBuffer.put(float[]) operation.
+    // This avoids tens of thousands of reflective NIO calls per frame.
+    uploadBuffer.clear();
+    uploadBuffer.put(vertexData);
+    uploadBuffer.flip();
+
+    GL30.glBindVertexArray(vao);
+    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+    GL15.glBufferSubData(GL15.GL_ARRAY_BUFFER, 0, uploadBuffer);
+    GL20.glUseProgram(program);
+    GL20.glUniform1f(timeLocation, colorTime);
+    GL11.glDrawArrays(GL11.GL_POINTS, 0, NUM_PARTICLES);
+
+    GL30.glBindVertexArray(0);
+}
+
+fun main() {
+    var errorCallback = GLFWErrorCallback.createPrint(java.lang.System.err);
+    GLFW.glfwSetErrorCallback(errorCallback);
+    defer errorCallback.free();
+
+    if (!GLFW.glfwInit()) {
+        print "GLFW initialization failed. Check LWJGL native dependencies and display access.";
+        return;
+    }
+    defer GLFW.glfwTerminate();
+
+    GLFW.glfwDefaultWindowHints();
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 3);
+    GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE);
+    GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT, GLFW.GLFW_TRUE);
+    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_FALSE);
+
+    var window = GLFW.glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE, 0, 0);
+    if (window == 0) {
+        print "Could not create the GLFW window.";
+        return;
+    }
+    defer GLFW.glfwDestroyWindow(window);
+
+    GLFW.glfwMakeContextCurrent(window);
+    GLFW.glfwSwapInterval(1);
+    GL.createCapabilities();
+
+    GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+    GL11.glClearColor(0.0, 0.2, 0.2, 0.0);
+    GL11.glEnable(GL11.GL_BLEND);
+    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+    GL11.glEnable(GL20.GL_VERTEX_PROGRAM_POINT_SIZE);
+    GL11.glDisable(GL11.GL_DEPTH_TEST);
+
+    var vertexSource = Files.readString(Path.of("examples/shaders/fractal.vs"));
+    var fragmentSource = Files.readString(Path.of("examples/shaders/fractal.fs"));
+    var program = createProgram(vertexSource, fragmentSource);
+    if (program == 0) return;
+    defer GL20.glDeleteProgram(program);
+    var timeLocation = GL20.glGetUniformLocation(program, "u_time");
+
+    var vao = GL30.glGenVertexArrays();
+    defer GL30.glDeleteVertexArrays(vao);
+    var vbo = GL15.glGenBuffers();
+    defer GL15.glDeleteBuffers(vbo);
+
+    var totalFloats = NUM_PARTICLES * FLOATS_PER_PARTICLE;
+    var vertexData = floatArray(totalFloats);
+    var uploadBuffer = MemoryUtil.memAllocFloat(totalFloats);
+    defer MemoryUtil.memFree(uploadBuffer);
+
+    GL30.glBindVertexArray(vao);
+    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+    uploadBuffer.clear();
+    uploadBuffer.put(vertexData);
+    uploadBuffer.flip();
+    GL15.glBufferData(GL15.GL_ARRAY_BUFFER, uploadBuffer, GL15.GL_DYNAMIC_DRAW);
+
+    var stride = FLOATS_PER_PARTICLE * 4;
+    GL20.glEnableVertexAttribArray(0);
+    GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, stride, 0);
+    GL30.glBindVertexArray(0);
+
+    print "Bubble Universe fractal renderer started.";
+    print "P: pause/resume | ESC: exit";
+    print "Particles per frame: " + NUM_PARTICLES;
+    print "OpenGL: " + GL11.glGetString(GL11.GL_VERSION);
+
+    var previousP = false;
+    var frameCount = 0;
+    var totalFrames = 0;
+    var startTime = GLFW.glfwGetTime();
+    var statsTime = startTime;
+
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        GLFW.glfwPollEvents();
+
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS) {
+            GLFW.glfwSetWindowShouldClose(window, true);
+        }
+
+        var pDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_P) == GLFW.GLFW_PRESS;
+        if (pDown and !previousP) paused = !paused;
+        previousP = pDown;
+
+        if (!paused) {
+            renderFrame(window, program, timeLocation, vao, vbo, vertexData, uploadBuffer);
+            frameCount = frameCount + 1;
+            totalFrames = totalFrames + 1;
+        }
+
+        GLFW.glfwSwapBuffers(window);
+
+        var now = GLFW.glfwGetTime();
+        if (now - statsTime >= 1.0) {
+            print frameCount + " FPS";
+            frameCount = 0;
+            statsTime = now;
+        }
+    }
+
+    var elapsed = GLFW.glfwGetTime() - startTime;
+    if (elapsed > 0.0) {
+        print "Rendered " + totalFrames + " frames over " + elapsed + " seconds.";
+    }
+}
+
+main();
