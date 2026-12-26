@@ -66,6 +66,12 @@ public class GeneratorInterpreter {
     }
 
     @Override
+    public Void visitDeferStmt(Stmt.Defer stmt) {
+      environment.defer(stmt.statement);
+      return null;
+    }
+
+    @Override
     public Void visitExpressionStmt(Stmt.Expression stmt) {
       evaluate(stmt.expression);
       return null;
