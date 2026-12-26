@@ -1,29 +1,28 @@
 package io.github.yumika.javainterop;
 
+import io.github.yumika.Interpreter;
+
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.List;
 
 public class JavaStaticMethod {
   private final Class<?> cls;
   private final String methodName;
+  private final List<Method> overloads;
 
-  public JavaStaticMethod(Class<?> cls, String methodName) {
+  public JavaStaticMethod(Class<?> cls, String methodName, List<Method> overloads) {
     this.cls = cls;
     this.methodName = methodName;
+    this.overloads = List.copyOf(overloads);
   }
 
-  public Object call(List<Object> args) {
-    for (Method method : cls.getMethods()) {
-      if (method.getName().equals(methodName)
-          && method.getParameterCount() == args.size()
-          && Modifier.isStatic(method.getModifiers())) {
-        try {
-          return method.invoke(null, args.toArray());
-        } catch (Exception ignored) {}
-      }
+  public Object call(Interpreter interpreter, List<Object> args) {
+    Method method = JavaInterop.selectMethod(overloads, args, interpreter);
+    if (method == null) {
+      throw new RuntimeException("No suitable static overload: " + cls.getName() + "." + methodName
+          + " with " + args.size() + " argument(s).");
     }
-    throw new RuntimeException("Static method not found: " + methodName);
+    return JavaInterop.invoke(method, null, args, interpreter);
   }
 }
 
