@@ -66,7 +66,7 @@ To create an expressive, extensible, and versatile programming language that bri
 > execute
 > ``java -jar <name-of-ymk-executable> <source-file.ymk>``
 
-> for example ``java -Dorg.lwjgl.util.Debug=true -Dymk.classpath=lwjgl-release-3.3.6-custom/ -jar YMK-0.0.9rc1.jar lwjgl-window.ymk``
+> for example ``java -Dorg.lwjgl.util.Debug=true -Dymk.classpath=lwjgl-release-3.3.6-custom/ -jar YMK-0.0.9rc1.jar examples/fractal_renderer-fast.ymk``
 
 ## Examples:
 > See [helloWorld](./helloWorld.ymk)
