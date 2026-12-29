@@ -1,7 +1,7 @@
 package io.github.yumika.fractal;
 
-import org.lwjgl.BufferUtils;
-
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
 /**
@@ -49,7 +49,10 @@ public final class FractalParticleGenerator {
         this.daw = daw;
         this.dah = dah;
         this.denominator = particleCount * PI;
-        this.positions = BufferUtils.createFloatBuffer(particleCount * 2);
+        this.positions = ByteBuffer
+            .allocateDirect(particleCount * 2 * Float.BYTES)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer();
     }
 
     /**
