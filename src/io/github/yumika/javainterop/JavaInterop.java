@@ -49,54 +49,52 @@ final class JavaInterop {
   }
 
   static Object invoke(Method method, Object receiver, List<Object> args, Interpreter interpreter) {
-    Object[] converted = convertArguments(method.getParameterTypes(), method.isVarArgs(), args, interpreter);
-    if (converted == null) throw new IllegalArgumentException("Arguments do not match " + method);
+    // NIO buffers (for example DirectFloatBufferU / DirectIntBufferU) are
+    // package-private implementation classes on modern JDKs. Their public
+    // overrides cannot be reflectively invoked from this package, even though
+    // the same API is public on Buffer/FloatBuffer/IntBuffer. Resolve the
+    // public superclass/interface declaration before invoking the method.
+    Method invocationMethod = receiver == null
+        ? method
+        : resolvePublicApiMethod(receiver.getClass(), method);
+    Object[] converted = convertArguments(invocationMethod.getParameterTypes(), invocationMethod.isVarArgs(), args, interpreter);
+    if (converted == null) throw new IllegalArgumentException("Arguments do not match " + invocationMethod);
     try {
-      Method invocable = publicApiMethod(method);
-      return wrap(invocable.invoke(receiver, converted));
+      return wrap(invocationMethod.invoke(receiver, converted));
     } catch (InvocationTargetException e) {
       throw propagate("Java method failed: " + method.getDeclaringClass().getName() + "." + method.getName(), e.getCause());
     } catch (ReflectiveOperationException | IllegalArgumentException e) {
-      throw new RuntimeException("Cannot invoke Java method " + method, e);
+      throw new RuntimeException("Cannot invoke Java method " + invocationMethod, e);
     }
   }
 
-  /** Resolve a public API declaration for methods surfaced by package-private JDK implementations. */
-  private static Method publicApiMethod(Method method) throws NoSuchMethodException {
-    Class<?> declaring = method.getDeclaringClass();
-    if (Modifier.isPublic(declaring.getModifiers())) return method;
-    Method accessible = findPublicMethod(declaring, method.getName(), method.getParameterTypes());
-    if (accessible != null) return accessible;
-    throw new NoSuchMethodException("No public API declaration for " + method);
+  private static Method resolvePublicApiMethod(Class<?> runtimeType, Method implementationMethod) {
+    if (Modifier.isPublic(implementationMethod.getDeclaringClass().getModifiers())) {
+      return implementationMethod;
+    }
+
+    Method publicMethod = findPublicApiMethod(runtimeType, implementationMethod.getName(),
+        implementationMethod.getParameterTypes());
+    return publicMethod != null ? publicMethod : implementationMethod;
   }
 
-  private static Method findPublicMethod(Class<?> type, String name, Class<?>[] parameterTypes) {
+  private static Method findPublicApiMethod(Class<?> type, String name, Class<?>[] parameterTypes) {
     if (type == null) return null;
-    for (Class<?> iface : type.getInterfaces()) {
-      Method found = findPublicMethod(iface, name, parameterTypes);
-      if (found != null) return found;
-    }
-    Class<?> parent = type.getSuperclass();
-    if (parent != null) {
-      if (Modifier.isPublic(parent.getModifiers())) {
-        try {
-          Method candidate = parent.getMethod(name, parameterTypes);
-          if (Modifier.isPublic(candidate.getDeclaringClass().getModifiers())) return candidate;
-        } catch (NoSuchMethodException ignored) {
-          // Keep searching for a public declaration.
-        }
-      }
-      Method found = findPublicMethod(parent, name, parameterTypes);
-      if (found != null) return found;
-    }
+
     if (Modifier.isPublic(type.getModifiers())) {
       try {
-        return type.getMethod(name, parameterTypes);
+        Method candidate = type.getMethod(name, parameterTypes);
+        if (Modifier.isPublic(candidate.getDeclaringClass().getModifiers())) return candidate;
       } catch (NoSuchMethodException ignored) {
-        return null;
+        // Search interfaces and superclasses below.
       }
     }
-    return null;
+
+    for (Class<?> iface : type.getInterfaces()) {
+      Method candidate = findPublicApiMethod(iface, name, parameterTypes);
+      if (candidate != null) return candidate;
+    }
+    return findPublicApiMethod(type.getSuperclass(), name, parameterTypes);
   }
 
   static Object construct(Constructor<?> constructor, List<Object> args, Interpreter interpreter) {
