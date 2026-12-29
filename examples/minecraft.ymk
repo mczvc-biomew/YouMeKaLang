@@ -1,0 +1,65 @@
+// YouMeKa Craft — a first-person voxel sandbox.
+// Controls: WASD, mouse look, Space jump, Shift sprint,
+// left mouse mine, right mouse place, 1-6 choose a block, Esc quit.
+
+var game = io.github.yumika.MinecraftGame();
+var JMath = java.lang.Math;
+var selectedBlock = 1;
+
+game.setSelectedBlockType(selectedBlock);
+
+print "YouMeKa Craft";
+print "WASD: move | Mouse: look | Space: jump | Shift: sprint";
+print "Left click: mine | Right click: place | 1-6: block | Esc: quit";
+
+// The callback is executed by the LWJGL game loop once per frame.
+// Player movement, gravity, camera control and block actions are written in YouMeKa.
+game.run(|g, dt| {
+    // Mouse-look camera.
+    var yaw = g.yaw() + g.mouseDX() * 0.0025;
+    var pitch = g.pitch() - g.mouseDY() * 0.0025;
+    if (pitch > 1.50) pitch = 1.50;
+    if (pitch < -1.50) pitch = -1.50;
+    g.setView(yaw, pitch);
+
+    // Hotbar: grass, dirt, stone, wood, leaves, sand.
+    if (g.keyPressed(49)) selectedBlock = 1;
+    if (g.keyPressed(50)) selectedBlock = 2;
+    if (g.keyPressed(51)) selectedBlock = 3;
+    if (g.keyPressed(52)) selectedBlock = 4;
+    if (g.keyPressed(53)) selectedBlock = 5;
+    if (g.keyPressed(54)) selectedBlock = 6;
+    g.setSelectedBlockType(selectedBlock);
+
+    // Horizontal movement relative to the camera direction.
+    var forward = 0;
+    var strafe = 0;
+    if (g.keyDown(87)) forward += 1; // W
+    if (g.keyDown(83)) forward -= 1; // S
+    if (g.keyDown(68)) strafe += 1;  // D
+    if (g.keyDown(65)) strafe -= 1;  // A
+
+    var magnitude = Math.sqrt(forward * forward + strafe * strafe);
+    if (magnitude > 0) {
+        forward = forward / magnitude;
+        strafe = strafe / magnitude;
+    }
+
+    var speed = 5.2;
+    if (g.keyDown(340)) speed = 8.0; // Left Shift
+    var moveX = (JMath.sin(yaw) * forward + JMath.cos(yaw) * strafe) * speed * dt;
+    var moveZ = (-JMath.cos(yaw) * forward + JMath.sin(yaw) * strafe) * speed * dt;
+
+    // Gravity and jumping. Collision is resolved by the voxel engine.
+    if (g.keyPressed(32) and g.onGround()) g.setVerticalVelocity(8.4);
+    var velocityY = g.verticalVelocity() - 22.0 * dt;
+    g.setVerticalVelocity(velocityY);
+    g.movePlayer(moveX, velocityY * dt, moveZ);
+    if (g.onGround() and g.verticalVelocity() < 0) g.setVerticalVelocity(0);
+
+    // Block interaction uses a six-block centre-screen ray.
+    if (g.mousePressed(0)) g.mineBlock();
+    if (g.mousePressed(1)) g.placeBlock(selectedBlock);
+
+    if (g.keyPressed(256)) g.requestClose(); // Escape
+});
