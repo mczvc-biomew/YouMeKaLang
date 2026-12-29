@@ -1,0 +1,300 @@
+// Bubble Universe 3.2 — YouMeKa Lang + LWJGL 3.3.6
+// Performance port: the ordered particle recurrence is executed by the
+// FractalParticleGenerator Java helper; all renderer orchestration stays in YMK.
+// This avoids executing thousands of interpreted Math/Buffer calls per frame.
+
+var GLFW = org.lwjgl.glfw.GLFW;
+var GLFWErrorCallback = org.lwjgl.glfw.GLFWErrorCallback;
+var BufferUtils = org.lwjgl.BufferUtils;
+var GL = org.lwjgl.opengl.GL;
+var GL11 = org.lwjgl.opengl.GL11;
+var GL15 = org.lwjgl.opengl.GL15;
+var GL20 = org.lwjgl.opengl.GL20;
+var GL30 = org.lwjgl.opengl.GL30;
+var JMath = java.lang.Math;
+var JSystem = java.lang.System;
+var JLong = java.lang.Long;
+var ParticleGenerator = fractal.FractalParticleGenerator;
+
+var WINDOW_WIDTH = 1400;
+var WINDOW_HEIGHT = 750;
+var WINDOW_TITLE = "Bubble Universe 3.2 — YouMeKa Lang/LWJGL";
+var NUM_PARTICLES = 20666;
+var FLOATS_PER_PARTICLE = 2;
+var BUFFER_BYTES = NUM_PARTICLES * FLOATS_PER_PARTICLE * 4;
+
+// No uniforms or external shader resources. Attribute 1 provides the
+// per-frame hue phase, and the fragment shader generates glow procedurally.
+var VERTEX_SHADER_SOURCE = "#version 330 core
+layout(location = 0) in vec2 a_position;
+layout(location = 1) in float a_hue_phase;
+out vec3 v_color;
+void main() {
+    gl_Position = vec4(a_position, 0.0, 1.0);
+    gl_PointSize = 48.0;
+    float hue6 = cos(cos(float(gl_VertexID)) - a_hue_phase) * 6.0;
+    int hi = int(hue6);
+    float hf = hue6 - float(hi);
+    vec3 color = vec3(0.0);
+    switch (hi - (hi / 6) * 6) {
+        case 0: color = vec3(1.0, hf, 0.0); break;
+        case 1: color = vec3(1.0 - hf, 1.0, 0.0); break;
+        case 2: color = vec3(0.0, 1.0, hf); break;
+        case 3: color = vec3(0.0, 1.0 - hf, 1.0); break;
+        case 4: color = vec3(hf, 0.0, 1.0); break;
+        case 5: color = vec3(1.0, 0.0, 1.0 - hf); break;
+        default: color = vec3(0.0); break;
+    }
+    v_color = color;
+}
+";
+
+var FRAGMENT_SHADER_SOURCE = "#version 330 core
+in vec3 v_color;
+out vec4 fragColor;
+void main() {
+    vec2 p = gl_PointCoord * 2.0 - 1.0;
+    float r2 = dot(p, p);
+    if (r2 >= 1.0) discard;
+    float edge = 1.0 - smoothstep(0.72, 1.0, sqrt(r2));
+    float glow = exp(-4.5 * r2);
+    float alpha = edge * glow * 0.72;
+    fragColor = vec4(v_color * (0.85 + 0.5 * glow), alpha);
+}
+";
+
+// Preserve the original viewport transform.
+var WIDTH = 0.7;
+var HEIGHT = 3.5;
+var ASPECT = 1440.0 / 900.0;
+var MIN_X = 0.5;
+var MIN_Y = (MIN_X + 0.5) * ASPECT;
+var MAX_X = 5.5;
+var MAX_Y = (MAX_X + 0.5) * ASPECT;
+var DAW = WIDTH * 2.0 / (MAX_X - MIN_X);
+var DAH = HEIGHT / (MAX_Y - MIN_Y);
+
+// Renderer state. Long window handles must remain Long, not YMK Double.
+var window = JLong.valueOf(0);
+var glReady = false;
+var paused = false;
+var previousP = false;
+var program = 0;
+var vao = 0;
+var vbo = 0;
+var particleGenerator = null;
+var positions = null;
+var frameHuePhase = 0.0;
+
+// Timings are maintained in YMK; only the particle recurrence is native Java.
+var secondStart = clock();
+var framesThisSecond = 0.0;
+var totalFrames = 0.0;
+var maxFrameMillis = 0.0;
+var generationMillis = 0.0;
+var uploadDrawMillis = 0.0;
+
+fun initializeWindow() {
+    GLFW.glfwDefaultWindowHints();
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 3);
+    GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE);
+    GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_FORWARD_COMPAT, GLFW.GLFW_TRUE);
+    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_FALSE);
+    GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
+
+    window = GLFW.glfwCreateWindow(WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE, 0, 0);
+    if (window == JLong.valueOf(0)) {
+        throw "Could not create GLFW window.";
+    }
+
+    GLFW.glfwMakeContextCurrent(window);
+    var vsync = JSystem.getProperty("fractal.vsync");
+    if (vsync == "true") {
+        GLFW.glfwSwapInterval(1);
+    } else {
+        GLFW.glfwSwapInterval(0);
+    }
+    GL.createCapabilities();
+    glReady = true;
+}
+
+fun initializeRenderer() {
+    // Construct the numerical helper once. It owns the reusable direct buffer.
+    particleGenerator = ParticleGenerator(NUM_PARTICLES, MIN_X, MIN_Y, DAW, DAH);
+    positions = particleGenerator.positions();
+
+    program = createProgram(VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE);
+    GL20.glUseProgram(program);
+
+    vao = GL30.glGenVertexArrays();
+    vbo = GL15.glGenBuffers();
+    GL30.glBindVertexArray(vao);
+    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+    GL15.glBufferData(GL15.GL_ARRAY_BUFFER, BUFFER_BYTES, GL15.GL_STREAM_DRAW);
+
+    GL20.glEnableVertexAttribArray(0);
+    GL20.glVertexAttribPointer(0, 2, GL11.GL_FLOAT, false, 8, 0);
+
+    GL11.glEnable(GL11.GL_BLEND);
+    GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+    GL11.glClearColor(0.0, 0.2, 0.2, 1.0);
+    GL11.glDisable(GL11.GL_DEPTH_TEST);
+    GL11.glDisable(GL11.GL_CULL_FACE);
+    GL11.glEnable(34370); // GL_VERTEX_PROGRAM_POINT_SIZE (0x8642)
+    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, 0);
+
+    checkGlError("renderer initialization");
+    GLFW.glfwShowWindow(window);
+    GL11.glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT);
+    checkGlError("window presentation setup");
+
+    print "YouMeKa Fractal Renderer FAST: YMK orchestration + Java particle kernel.";
+    print "OpenGL " + GL11.glGetString(GL11.GL_VERSION) + " | particles=" + NUM_PARTICLES;
+}
+
+fun compileShader(shaderType, shaderSource, label) {
+    var shader = GL20.glCreateShader(shaderType);
+    GL20.glShaderSource(shader, shaderSource);
+    GL20.glCompileShader(shader);
+    if (GL20.glGetShaderi(shader, GL20.GL_COMPILE_STATUS) == GL11.GL_FALSE) {
+        var log = GL20.glGetShaderInfoLog(shader);
+        GL20.glDeleteShader(shader);
+        throw label + " shader compilation failed:\n" + log;
+    }
+    return shader;
+}
+
+fun createProgram(vertexSource, fragmentSource) {
+    var vertex = compileShader(GL20.GL_VERTEX_SHADER, vertexSource, "vertex");
+    var fragment = compileShader(GL20.GL_FRAGMENT_SHADER, fragmentSource, "fragment");
+    var result = GL20.glCreateProgram();
+    GL20.glAttachShader(result, vertex);
+    GL20.glAttachShader(result, fragment);
+    GL20.glLinkProgram(result);
+    if (GL20.glGetProgrami(result, GL20.GL_LINK_STATUS) == GL11.GL_FALSE) {
+        var log = GL20.glGetProgramInfoLog(result);
+        GL20.glDeleteProgram(result);
+        GL20.glDeleteShader(vertex);
+        GL20.glDeleteShader(fragment);
+        throw "Shader link failed:\n" + log;
+    }
+    GL20.glDetachShader(result, vertex);
+    GL20.glDetachShader(result, fragment);
+    GL20.glDeleteShader(vertex);
+    GL20.glDeleteShader(fragment);
+    return result;
+}
+
+fun processInput() {
+    if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS) {
+        GLFW.glfwSetWindowShouldClose(window, true);
+    }
+    var pDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_P) == GLFW.GLFW_PRESS;
+    if (pDown and !previousP) {
+        paused = !paused;
+        if (paused) print "Paused";
+        else print "Resumed";
+    }
+    previousP = pDown;
+}
+
+fun generateFrame() {
+    var start = clock();
+    frameHuePhase = particleGenerator.updateFrame();
+    var end = clock();
+    generationMillis = generationMillis + (end - start) * 1000.0;
+}
+
+fun renderFrame() {
+    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+    generateFrame();
+
+    GL20.glUseProgram(program);
+    GL30.glBindVertexArray(vao);
+    // The hue phase is a current generic attribute, not a GLSL uniform.
+    GL20.glVertexAttrib1f(1, frameHuePhase);
+
+    var uploadStart = clock();
+    GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+    GL15.glBufferData(GL15.GL_ARRAY_BUFFER, positions, GL15.GL_STREAM_DRAW);
+    GL11.glDrawArrays(GL11.GL_POINTS, 0, NUM_PARTICLES);
+    var uploadEnd = clock();
+    uploadDrawMillis = uploadDrawMillis + (uploadEnd - uploadStart) * 1000.0;
+
+    if (totalFrames == 0) checkGlError("first particle draw");
+}
+
+fun checkGlError(where) {
+    var error = GL11.glGetError();
+    if (error != GL11.GL_NO_ERROR) {
+        throw "OpenGL error " + error + " during " + where;
+    }
+}
+
+fun renderLoop() {
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        var frameStart = clock();
+        GLFW.glfwPollEvents();
+        processInput();
+        if (!paused) {
+            renderFrame();
+            recordFrameTime(frameStart);
+        }
+        GLFW.glfwSwapBuffers(window);
+    }
+}
+
+fun recordFrameTime(start) {
+    var elapsed = (clock() - start) * 1000.0;
+    if (elapsed > maxFrameMillis) maxFrameMillis = elapsed;
+    framesThisSecond = framesThisSecond + 1.0;
+    totalFrames = totalFrames + 1.0;
+
+    var now = clock();
+    if (now - secondStart >= 1.0) {
+        var divisor = JMath.max(1.0, framesThisSecond);
+        print framesThisSecond + " FPS | particle kernel " + (generationMillis / divisor) + " ms | upload+draw submit " + (uploadDrawMillis / divisor) + " ms | max frame " + maxFrameMillis + " ms";
+        framesThisSecond = 0.0;
+        maxFrameMillis = 0.0;
+        generationMillis = 0.0;
+        uploadDrawMillis = 0.0;
+        secondStart = now;
+    }
+}
+
+fun shutdownRenderer() {
+    if (vbo != 0) GL15.glDeleteBuffers(vbo);
+    if (vao != 0) GL30.glDeleteVertexArrays(vao);
+    if (program != 0) GL20.glDeleteProgram(program);
+}
+
+fun cleanupWindow() {
+    if (window != JLong.valueOf(0)) {
+        GLFW.glfwDestroyWindow(window);
+        window = JLong.valueOf(0);
+    }
+}
+
+fun runRenderer() {
+    var errorCallback = GLFWErrorCallback.createPrint(JSystem.err);
+    GLFW.glfwSetErrorCallback(errorCallback);
+    defer errorCallback.free();
+    defer GLFW.glfwSetErrorCallback(null);
+
+    if (!GLFW.glfwInit()) {
+        throw "GLFW initialization failed. Check the desktop session and graphics driver.";
+    }
+    defer GLFW.glfwTerminate();
+
+    initializeWindow();
+    defer cleanupWindow();
+    defer shutdownRenderer();
+
+    initializeRenderer();
+    renderLoop();
+    print "Rendered " + totalFrames + " frames.";
+}
+
+print "FractalRenderer YouMeKa FAST 1.2.0: particle recurrence runs in optimized Java helper.";
+runRenderer();
