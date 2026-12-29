@@ -69,6 +69,23 @@ public final class MinecraftGame {
   private final boolean[] mouseButtons = new boolean[8];
   private final boolean[] previousMouseButtons = new boolean[8];
 
+  private static final int[] TRACKED_KEYS = {
+      GLFW_KEY_W,
+      GLFW_KEY_A,
+      GLFW_KEY_S,
+      GLFW_KEY_D,
+      GLFW_KEY_SPACE,
+      GLFW_KEY_LEFT_SHIFT,
+      GLFW_KEY_ESCAPE,
+
+      GLFW_KEY_1,
+      GLFW_KEY_2,
+      GLFW_KEY_3,
+      GLFW_KEY_4,
+      GLFW_KEY_5,
+      GLFW_KEY_6
+  };
+
   private long window;
   private GLFWErrorCallback errorCallback;
   private int width = 1280;
@@ -250,7 +267,7 @@ public final class MinecraftGame {
     if (window == 0L) throw new IllegalStateException("Could not create the GLFW window.");
 
     GLFWVidMode mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-    if (mode != null) glfwSetWindowPos(window, (mode.width() - width) / 2, (mode.height() - height) / 2);
+//    if (mode != null) glfwSetWindowPos(window, (mode.width() - width) / 2, (mode.height() - height) / 2);
 
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
@@ -272,24 +289,37 @@ public final class MinecraftGame {
   }
 
   private void readInput() {
-    for (int key = 0; key < keys.length; key++) keys[key] = glfwGetKey(window, key) == GLFW_PRESS;
+    java.util.Arrays.fill(keys, false);
+
+    // Poll only valid GLFW key codes used by the game.
+    for (int key : TRACKED_KEYS) {
+      keys[key] = glfwGetKey(window, key) == GLFW_PRESS;
+    }
+
+    // Mouse buttons have a contiguous valid range.
     for (int button = 0; button < mouseButtons.length; button++) {
-      mouseButtons[button] = glfwGetMouseButton(window, button) == GLFW_PRESS;
+      mouseButtons[button] =
+          glfwGetMouseButton(window, button) == GLFW_PRESS;
     }
 
     try (MemoryStack stack = MemoryStack.stackPush()) {
       java.nio.DoubleBuffer x = stack.mallocDouble(1);
       java.nio.DoubleBuffer y = stack.mallocDouble(1);
+
       glfwGetCursorPos(window, x, y);
+
       double mx = x.get(0);
       double my = y.get(0);
+
       if (firstMouse) {
         lastMouseX = mx;
         lastMouseY = my;
         firstMouse = false;
       }
+
       mouseDeltaX = mx - lastMouseX;
       mouseDeltaY = my - lastMouseY;
+
       lastMouseX = mx;
       lastMouseY = my;
     }
