@@ -1,0 +1,237 @@
+// TETRIS BATTLE: T-SPIN ARENA
+// Player: Left/Right move, Up rotate clockwise, Z rotate counter-clockwise,
+// Down soft drop, Space hard drop, C hold, R restart, ESC quit.
+// CPU uses board-height / holes heuristic and sends garbage lines.
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL11;
+var Math = java.lang.Math;
+var W = 1120; var H = 760;
+var BW = 10; var BH = 20; var CELL = 25;
+var shapes = [
+ [[0,1],[1,1],[2,1],[3,1]],
+ [[0,0],[0,1],[1,1],[2,1]],
+ [[2,0],[0,1],[1,1],[2,1]],
+ [[1,0],[2,0],[1,1],[2,1]],
+ [[1,0],[2,0],[0,1],[1,1]],
+ [[1,0],[0,1],[1,1],[2,1]],
+ [[0,0],[1,0],[1,1],[2,1]]
+];
+var colors = [[0.1,0.9,1.0],[0.2,0.35,1.0],[1.0,0.55,0.1],[1.0,0.9,0.1],[0.2,0.9,0.4],[0.7,0.3,1.0],[1.0,0.2,0.35]];
+var boardP = []; var boardC = [];
+var px = 3; var py = 0; var pt = 0; var pr = 0;
+var holdPiece = -1; var holdUsed = false; var nextPiece = 0;
+var cx = 3; var cy = 0; var ct = 0; var cr = 0;
+var scoreP = 0; var scoreC = 0; var linesP = 0; var linesC = 0;
+var attackP = 0; var attackC = 0; var comboP = 0; var comboC = 0;
+var aliveP = true; var aliveC = true; var gameOver = false; var winner = 0;
+var fallP = 0.0; var fallC = 0.0; var fallRate = 0.55;
+var lastLeft=false; var lastRight=false; var lastDown=false; var lastUp=false; var lastZ=false; var lastSpace=false; var lastR=false; var lastC=false;
+var titleTick=0; var cpuThink=0.0; var cpuTargetX=3; var cpuTargetR=0;
+var resetBoard = fun() { var a=[]; for(var i=0;i<BW*BH;i=i+1) a.add(0); return a; };
+var idx = fun(x,y) { return y*BW+x; };
+var cellAt = fun(b,x,y) { if(x<0 or x>=BW or y>=BH) return 1; if(y<0) return 0; return b[idx(x,y)]; };
+var rotCW = fun(r) { if(r==3) return 0; return r+1; };
+var rotCCW = fun(r) { if(r==0) return 3; return r-1; };
+var pieceCell = fun(t,r,i) {
+ var x=shapes[t][i][0]; var y=shapes[t][i][1];
+ for(var k=0;k<r;k=k+1) { var q=x; x=3-y; y=q; }
+ return [x,y];
+};
+var fits = fun(b,x,y,t,r) {
+ for(var i=0;i<4;i=i+1) { var q=pieceCell(t,r,i); if(cellAt(b,x+q[0],y+q[1])!=0) return false; }
+ return true;
+};
+var randomPiece = fun() { return Math.floor(Math.random()*7); };
+var spawnP = fun() { pt=nextPiece; nextPiece=randomPiece(); pr=0; px=3; py=0; holdUsed=false; if(!fits(boardP,px,py,pt,pr)) aliveP=false; };
+var spawnC = fun() { ct=randomPiece(); cr=0; cx=3; cy=0; if(!fits(boardC,cx,cy,ct,cr)) aliveC=false; };
+var holdCurrent = fun() {
+ if(holdUsed or !aliveP) return;
+ var outgoing = pt;
+ if(holdPiece == -1) {
+  holdPiece = outgoing;
+  spawnP();
+ } else {
+  pt = holdPiece;
+  holdPiece = outgoing;
+  px = 3; py = 0; pr = 0;
+  if(!fits(boardP,px,py,pt,pr)) aliveP = false;
+ }
+ holdUsed = true;
+};
+var tspin = fun(b,x,y,t,r) {
+ if(t!=5) return false;
+ var corners=0;
+ if(cellAt(b,x,y)!=0) corners=corners+1;
+ if(cellAt(b,x+2,y)!=0) corners=corners+1;
+ if(cellAt(b,x,y+2)!=0) corners=corners+1;
+ if(cellAt(b,x+2,y+2)!=0) corners=corners+1;
+ return corners>=3;
+};
+var clearRows = fun(b) {
+ var cleared=0; var y=BH-1;
+ while(y>=0) {
+  var full=true;
+  for(var x=0;x<BW;x=x+1) if(b[idx(x,y)]==0) full=false;
+  if(full) {
+   cleared=cleared+1;
+   for(var yy=y;yy>0;yy=yy-1) for(var xx=0;xx<BW;xx=xx+1) b[idx(xx,yy)]=b[idx(xx,yy-1)];
+   for(var xx=0;xx<BW;xx=xx+1) b[idx(xx,0)]=0;
+  } else y=y-1;
+ }
+ return cleared;
+};
+var addGarbage = fun(b,n) {
+ for(var k=0;k<n;k=k+1) {
+  for(var y=0;y<BH-1;y=y+1) for(var x=0;x<BW;x=x+1) b[idx(x,y)]=b[idx(x,y+1)];
+  var hole=Math.floor(Math.random()*BW);
+  for(var x=0;x<BW;x=x+1) { if(x==hole) b[idx(x,BH-1)]=0; else b[idx(x,BH-1)]=8; }
+ }
+};
+var lockP = fun() {
+ for(var i=0;i<4;i=i+1) { var q=pieceCell(pt,pr,i); var x=px+q[0]; var y=py+q[1]; if(y>=0) boardP[idx(x,y)]=pt+1; }
+ var spin=tspin(boardP,px,py,pt,pr);
+ var n=clearRows(boardP); linesP=linesP+n;
+ var atk=0; if(n==1) atk=0; if(n==2) atk=1; if(n==3) atk=2; if(n>=4) atk=4;
+ if(spin) { if(n==0) atk=2; if(n==1) atk=2; if(n>=2) atk=4; }
+ if(n>0 and comboP>0) atk=atk+1; if(n>0) comboP=comboP+1; else comboP=0;
+ scoreP=scoreP+n*n*100; if(spin) scoreP=scoreP+400;
+ if(atk>0) attackC=attackC+atk;
+ if(attackP>0) { var cancel=Math.min(attackP,atk); attackP=attackP-cancel; atk=atk-cancel; }
+ spawnP();
+};
+var lockC = fun() {
+ for(var i=0;i<4;i=i+1) { var q=pieceCell(ct,cr,i); var x=cx+q[0]; var y=cy+q[1]; if(y>=0) boardC[idx(x,y)]=ct+1; }
+ var spin=tspin(boardC,cx,cy,ct,cr);
+ var n=clearRows(boardC); linesC=linesC+n;
+ var atk=0; if(n==2) atk=1; if(n==3) atk=2; if(n>=4) atk=4;
+ if(spin) { if(n==0) atk=2; if(n==1) atk=2; if(n>=2) atk=4; }
+ if(n>0 and comboC>0) atk=atk+1; if(n>0) comboC=comboC+1; else comboC=0;
+ scoreC=scoreC+n*n*100; if(spin) scoreC=scoreC+400;
+ if(atk>0) attackP=attackP+atk;
+ spawnC();
+};
+var cpuChoose = fun() {
+ var best=999999.0; cpuTargetX=3; cpuTargetR=0;
+ for(var r=0;r<4;r=r+1) for(var x=-2;x<BW;x=x+1) {
+  if(fits(boardC,x,0,ct,r)) {
+   var y=0; while(fits(boardC,x,y+1,ct,r)) y=y+1;
+   var temp=resetBoard(); for(var i=0;i<BW*BH;i=i+1) temp[i]=boardC[i];
+   for(var i=0;i<4;i=i+1) { var q=pieceCell(ct,r,i); var xx=x+q[0]; var yy=y+q[1]; if(xx>=0 and xx<BW and yy>=0 and yy<BH) temp[idx(xx,yy)]=ct+1; }
+   var holes=0; var height=0; var bump=0;
+   for(var xx=0;xx<BW;xx=xx+1) { var seen=false; var col=0; for(var yy=0;yy<BH;yy=yy+1) { if(temp[idx(xx,yy)]!=0) { if(!seen) { col=BH-yy; seen=true; } } else if(seen) holes=holes+1; } height=height+col; }
+   var cleared=clearRows(temp); var cost=holes*90+height*1.4-cleared*24+Math.abs(x-3)*0.08;
+   if(cost<best) { best=cost; cpuTargetX=x; cpuTargetR=r; }
+  }
+ }
+};
+var drawCell = fun(x,y,r,g,b) {
+ var xx=x*CELL; var yy=y*CELL;
+ GL.glColor4f(r,g,b,0.20); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(xx-2,yy-2); GL.glVertex2f(xx+CELL+2,yy-2); GL.glVertex2f(xx+CELL+2,yy+CELL+2); GL.glVertex2f(xx-2,yy+CELL+2); GL.glEnd();
+ GL.glColor3f(r,g,b); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(xx+2,yy+2); GL.glVertex2f(xx+CELL-2,yy+2); GL.glVertex2f(xx+CELL-2,yy+CELL-2); GL.glVertex2f(xx+2,yy+CELL-2); GL.glEnd();
+};
+var drawBoard = fun(b,ox,oy,activeX,activeY,t,r,player) {
+ GL.glColor3f(0.12,0.2,0.3); GL.glBegin(GL.GL_LINE_LOOP); GL.glVertex2f(ox,oy); GL.glVertex2f(ox+BW*CELL,oy); GL.glVertex2f(ox+BW*CELL,oy+BH*CELL); GL.glVertex2f(ox,oy+BH*CELL); GL.glEnd();
+ for(var y=0;y<BH;y=y+1) for(var x=0;x<BW;x=x+1) { var v=b[idx(x,y)]; if(v!=0) { if(v==8) drawCell(ox/CELL+x,oy/CELL+y,0.5,0.5,0.58); else { var col=colors[v-1]; drawCell(ox/CELL+x,oy/CELL+y,col[0],col[1],col[2]); } } }
+ if(player==1 and aliveP or player==2 and aliveC) for(var i=0;i<4;i=i+1) { var q=pieceCell(t,r,i); var col=colors[t]; drawCell(ox/CELL+activeX+q[0],oy/CELL+activeY+q[1],col[0],col[1],col[2]); }
+};
+// Compact seven-segment numeric display for the HUD.
+var drawSeg = fun(x,y,w,h) { GL.glBegin(GL.GL_QUADS); GL.glVertex2f(x,y); GL.glVertex2f(x+w,y); GL.glVertex2f(x+w,y+h); GL.glVertex2f(x,y+h); GL.glEnd(); };
+var drawDigit = fun(n,x,y,s) {
+ var a=false; var b=false; var c=false; var d=false; var e=false; var f=false; var g=false;
+ if(n==0) { a=true; b=true; c=true; d=true; e=true; f=true; }
+ if(n==1) { b=true; c=true; }
+ if(n==2) { a=true; b=true; d=true; e=true; g=true; }
+ if(n==3) { a=true; b=true; c=true; d=true; g=true; }
+ if(n==4) { b=true; c=true; f=true; g=true; }
+ if(n==5) { a=true; c=true; d=true; f=true; g=true; }
+ if(n==6) { a=true; c=true; d=true; e=true; f=true; g=true; }
+ if(n==7) { a=true; b=true; c=true; }
+ if(n==8) { a=true; b=true; c=true; d=true; e=true; f=true; g=true; }
+ if(n==9) { a=true; b=true; c=true; d=true; f=true; g=true; }
+ var w=s*5; var h=s;
+ if(a) drawSeg(x+s,y,w,h); if(g) drawSeg(x+s,y+s*6,w,h); if(d) drawSeg(x+s,y+s*12,w,h);
+ if(f) drawSeg(x,y+s,s,h*5); if(b) drawSeg(x+s*6,y+s,s,h*5);
+ if(e) drawSeg(x,y+s*7,s,h*5); if(c) drawSeg(x+s*6,y+s*7,s,h*5);
+};
+var drawNumber = fun(v,x,y,s) {
+ var value=v; if(value<0) value=0;
+ for(var ni=0;ni<6;ni=ni+1) { var digit=value-Math.floor(value/10)*10; drawDigit(digit,x+(5-ni)*s*9,y,s); value=Math.floor(value/10); }
+};
+var drawPreview = fun(t,ox,oy,scale) {
+ var col=colors[t];
+ for(var pi=0;pi<4;pi=pi+1) { var q=pieceCell(t,0,pi); var xx=ox+q[0]*scale; var yy=oy+q[1]*scale; GL.glColor3f(col[0],col[1],col[2]); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(xx+2,yy+2); GL.glVertex2f(xx+scale-2,yy+2); GL.glVertex2f(xx+scale-2,yy+scale-2); GL.glVertex2f(xx+2,yy+scale-2); GL.glEnd(); }
+};
+var resetGame = fun() {
+ boardP=resetBoard(); boardC=resetBoard(); holdPiece=-1; holdUsed=false; nextPiece=randomPiece(); scoreP=0; scoreC=0; linesP=0; linesC=0; attackP=0; attackC=0; comboP=0; comboC=0; aliveP=true; aliveC=true; gameOver=false; winner=0; fallP=0.0; fallC=0.0; cpuThink=0.0; spawnP(); spawnC();
+};
+GLFW.glfwInit();
+var window=GLFW.glfwCreateWindow(W,H,"TETRIS BATTLE: T-SPIN ARENA | YOU vs CPU",0,0);
+if(window==0) { print("GLFW window creation failed; check LWJGL natives."); }
+else {
+ GLFW.glfwMakeContextCurrent(window); lwjgl.opengl.GL.createCapabilities(); GLFW.glfwSwapInterval(1);
+ GL.glViewport(0,0,W,H); GL.glEnable(GL.GL_BLEND); GL.glBlendFunc(GL.GL_SRC_ALPHA,GL.GL_ONE_MINUS_SRC_ALPHA);
+ GL.glMatrixMode(GL.GL_PROJECTION); GL.glLoadIdentity(); GL.glOrtho(0,W,H,0,-1,1); GL.glMatrixMode(GL.GL_MODELVIEW);
+ resetGame(); var last=GLFW.glfwGetTime();
+ while(!GLFW.glfwWindowShouldClose(window)) {
+  var now=GLFW.glfwGetTime(); var dt=Math.min(now-last,0.05); last=now; GLFW.glfwPollEvents();
+  var l=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_LEFT)==GLFW.GLFW_PRESS; var rr=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_RIGHT)==GLFW.GLFW_PRESS;
+  var d=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_DOWN)==GLFW.GLFW_PRESS; var u=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_UP)==GLFW.GLFW_PRESS;
+  var z=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_Z)==GLFW.GLFW_PRESS; var sp=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_SPACE)==GLFW.GLFW_PRESS;
+  var hk=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_C)==GLFW.GLFW_PRESS;
+  var rk=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_R)==GLFW.GLFW_PRESS; var esc=GLFW.glfwGetKey(window,GLFW.GLFW_KEY_ESCAPE)==GLFW.GLFW_PRESS;
+  if(!gameOver and aliveP) {
+   if(l and not lastLeft and fits(boardP,px-1,py,pt,pr)) px=px-1;
+   if(rr and not lastRight and fits(boardP,px+1,py,pt,pr)) px=px+1;
+   if(u and not lastUp and fits(boardP,px,py,pt,rotCW(pr))) pr=rotCW(pr);
+   if(z and not lastZ and fits(boardP,px,py,pt,rotCCW(pr))) pr=rotCCW(pr);
+   if(hk and not lastC) holdCurrent();
+   if(sp and not lastSpace) { while(fits(boardP,px,py+1,pt,pr)) py=py+1; lockP(); }
+   var speed=1.0; if(d) speed=14.0; fallP=fallP+dt*speed;
+   if(fallP>=fallRate) { fallP=fallP-fallRate; if(fits(boardP,px,py+1,pt,pr)) py=py+1; else lockP(); }
+  }
+  if(!gameOver and aliveC) {
+   cpuThink=cpuThink+dt;
+   if(cpuThink>=0.22) { cpuThink=0.0; cpuChoose(); }
+   if(cr!=cpuTargetR and fits(boardC,cx,cy,ct,rotCW(cr))) cr=rotCW(cr);
+   else if(cx<cpuTargetX and fits(boardC,cx+1,cy,ct,cr)) cx=cx+1;
+   else if(cx>cpuTargetX and fits(boardC,cx-1,cy,ct,cr)) cx=cx-1;
+   fallC=fallC+dt;
+   if(fallC>=fallRate*0.90) { fallC=fallC-fallRate*0.90; if(fits(boardC,cx,cy+1,ct,cr)) cy=cy+1; else lockC(); }
+  }
+  if(attackP>0) { addGarbage(boardP,attackP); attackP=0; }
+  if(attackC>0) { addGarbage(boardC,attackC); attackC=0; }
+  if(!aliveP or !aliveC) { gameOver=true; if(!aliveP and !aliveC) winner=0; else if(!aliveP) winner=2; else winner=1; }
+  if(rk and not lastR) resetGame(); if(esc) GLFW.glfwSetWindowShouldClose(window,true);
+  lastLeft=l; lastRight=rr; lastDown=d; lastUp=u; lastZ=z; lastSpace=sp; lastC=hk; lastR=rk;
+  GL.glClearColor(0.015,0.02,0.055,1.0); GL.glClear(GL.GL_COLOR_BUFFER_BIT); GL.glLoadIdentity();
+  GL.glColor3f(0.2,0.9,1.0); GL.glLineWidth(2.0); GL.glBegin(GL.GL_LINE_LOOP); GL.glVertex2f(38,55); GL.glVertex2f(38+BW*CELL,55); GL.glVertex2f(38+BW*CELL,55+BH*CELL); GL.glVertex2f(38,55+BH*CELL); GL.glEnd();
+  GL.glColor3f(1.0,0.45,0.15); GL.glBegin(GL.GL_LINE_LOOP); GL.glVertex2f(822,55); GL.glVertex2f(822+BW*CELL,55); GL.glVertex2f(822+BW*CELL,55+BH*CELL); GL.glVertex2f(822,55+BH*CELL); GL.glEnd();
+  drawBoard(boardP,40,57,px,py,pt,pr,1); drawBoard(boardC,824,57,cx,cy,ct,cr,2);
+  // HUD cards: next piece, hold, scores, lines, combos and incoming pressure.
+  GL.glColor3f(0.04,0.09,0.16); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(330,170); GL.glVertex2f(790,170); GL.glVertex2f(790,525); GL.glVertex2f(330,525); GL.glEnd();
+  GL.glColor3f(0.12,0.75,0.95); GL.glLineWidth(2.0); GL.glBegin(GL.GL_LINE_LOOP); GL.glVertex2f(330,170); GL.glVertex2f(790,170); GL.glVertex2f(790,525); GL.glVertex2f(330,525); GL.glEnd();
+  // Next preview and hold preview.
+  drawPreview(nextPiece,370,205,18);
+  if(holdPiece>=0) drawPreview(holdPiece,610,205,18);
+  // Player / CPU score counters in large seven-segment digits.
+  GL.glColor3f(0.15,0.9,1.0); drawNumber(scoreP,75,590,3);
+  GL.glColor3f(1.0,0.55,0.18); drawNumber(scoreC,855,590,3);
+  // Thin progress bars visualize lines and incoming garbage.
+  GL.glColor3f(0.08,0.18,0.25); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(75,650); GL.glVertex2f(275,650); GL.glVertex2f(275,658); GL.glVertex2f(75,658); GL.glEnd();
+  GL.glColor3f(0.1,0.9,1.0); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(75,650); GL.glVertex2f(75+Math.min(linesP,20)*10,650); GL.glVertex2f(75+Math.min(linesP,20)*10,658); GL.glVertex2f(75,658); GL.glEnd();
+  GL.glColor3f(0.25,0.16,0.08); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(855,650); GL.glVertex2f(1055,650); GL.glVertex2f(1055,658); GL.glVertex2f(855,658); GL.glEnd();
+  GL.glColor3f(1.0,0.5,0.12); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(855,650); GL.glVertex2f(855+Math.min(linesC,20)*10,650); GL.glVertex2f(855+Math.min(linesC,20)*10,658); GL.glVertex2f(855,658); GL.glEnd();
+  // Held tetromino preview in the center gap.
+  if(holdPiece>=0) {
+   var holdColor=colors[holdPiece];
+   for(var hi=0;hi<4;hi=hi+1) { var hq=pieceCell(holdPiece,0,hi); drawCell(23+hq[0],11+hq[1],holdColor[0],holdColor[1],holdColor[2]); }
+  }
+  if(gameOver) { if(winner==1) GLFW.glfwSetWindowTitle(window,"T-SPIN ARENA | YOU WIN! | R to restart"); else if(winner==2) GLFW.glfwSetWindowTitle(window,"T-SPIN ARENA | CPU WINS | R to restart"); else GLFW.glfwSetWindowTitle(window,"T-SPIN ARENA | DRAW | R to restart"); }
+  else { var heldLabel="EMPTY"; if(holdPiece>=0) heldLabel="PIECE "+(holdPiece+1); GLFW.glfwSetWindowTitle(window,"T-SPIN ARENA | NEXT: "+(nextPiece+1)+" | HOLD: "+heldLabel+" | YOU SCORE "+scoreP+" LINES "+linesP+" COMBO "+comboP+" | CPU SCORE "+scoreC+" LINES "+linesC+" COMBO "+comboC+" | C HOLD / SPACE DROP / R RESTART"); }
+  // Middle HUD bars and attack indicators.
+  GL.glColor3f(0.15,0.85,1.0); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(340,120); GL.glVertex2f(780,120); GL.glVertex2f(780,124); GL.glVertex2f(340,124); GL.glEnd();
+  GL.glColor3f(1.0,0.45,0.12); GL.glBegin(GL.GL_QUADS); GL.glVertex2f(340,135); GL.glVertex2f(340+attackP*18,135); GL.glVertex2f(340+attackP*18,143); GL.glVertex2f(340,143); GL.glEnd();
+  GLFW.glfwSwapBuffers(window);
+ }
+ GLFW.glfwDestroyWindow(window); GLFW.glfwTerminate();
+}
