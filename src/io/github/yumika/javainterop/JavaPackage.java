@@ -1,21 +1,28 @@
 package io.github.yumika.javainterop;
 
+import java.io.File;
 import java.io.IOException;
+import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
-/** Java package lookup with an optional external JAR directory from -Dymk.classpath. */
+/**
+ * Java package lookup with external dependency support through -Dymk.classpath.
+ * Entries may be JAR files or directories containing loose classes and nested JARs.
+ */
 public class JavaPackage {
-  private static final Object LOADER_LOCK = new Object();
-  private static volatile String configuredClasspath;
+  private static final String PROPERTY = "ymk.classpath";
+  private static volatile String lastPath = "";
   private static volatile ClassLoader externalLoader;
+  private static final Object LOCK = new Object();
 
   private final String packageName;
   private final Map<String, Object> cache = new HashMap<>();
@@ -26,11 +33,10 @@ public class JavaPackage {
 
   public Object get(String name) {
     if (cache.containsKey(name)) return cache.get(name);
-
     String fullName = packageName + "." + name;
     try {
-      Class<?> cls = loadClass(fullName);
-      JavaClassWrapper wrapper = new JavaClassWrapper(cls);
+      Class<?> type = loadClass(fullName);
+      JavaClassWrapper wrapper = new JavaClassWrapper(type);
       cache.put(name, wrapper);
       return wrapper;
     } catch (ClassNotFoundException e) {
@@ -38,15 +44,14 @@ public class JavaPackage {
       cache.put(name, subpackage);
       return subpackage;
     } catch (LinkageError e) {
-      throw new IllegalStateException(
-          "Could not link Java class '" + fullName + "'. Check that all required JARs "
-              + "and matching native JARs are in -Dymk.classpath.", e);
+      throw new IllegalStateException("Could not link Java class '" + fullName
+          + "'. Check -D" + PROPERTY + " and its dependent JARs.", e);
     }
   }
 
   private static Class<?> loadClass(String className) throws ClassNotFoundException {
     LinkedHashSet<ClassLoader> loaders = new LinkedHashSet<>();
-    ClassLoader external = getExternalLoader();
+    ClassLoader external = externalLoader();
     ClassLoader context = Thread.currentThread().getContextClassLoader();
     ClassLoader own = JavaPackage.class.getClassLoader();
     ClassLoader system = ClassLoader.getSystemClassLoader();
@@ -64,7 +69,6 @@ public class JavaPackage {
         else failure.addSuppressed(e);
       }
     }
-
     try {
       return Class.forName(className, false, null);
     } catch (ClassNotFoundException e) {
@@ -73,44 +77,62 @@ public class JavaPackage {
     }
   }
 
-  private static ClassLoader getExternalLoader() {
-    String classpath = System.getProperty("ymk.classpath", "").trim();
-    if (classpath.isEmpty()) return null;
-    if (classpath.equals(configuredClasspath) && externalLoader != null) return externalLoader;
+  private static ClassLoader externalLoader() {
+    String configured = System.getProperty(PROPERTY, "").trim();
+    if (configured.isEmpty()) return null;
+    ClassLoader current = externalLoader;
+    if (current != null && configured.equals(lastPath)) return current;
 
-    synchronized (LOADER_LOCK) {
-      if (classpath.equals(configuredClasspath) && externalLoader != null) return externalLoader;
-      List<URL> urls = new ArrayList<>();
-      String[] entries = classpath.split(java.util.regex.Pattern.quote(System.getProperty("path.separator")));
-      for (String entry : entries) {
-        if (entry == null || entry.isBlank()) continue;
-        Path path = Path.of(entry).toAbsolutePath().normalize();
+    synchronized (LOCK) {
+      current = externalLoader;
+      if (current != null && configured.equals(lastPath)) return current;
+      LinkedHashSet<Path> entries = new LinkedHashSet<>();
+      String[] roots = configured.split(java.util.regex.Pattern.quote(File.pathSeparator));
+      for (String root : roots) {
+        if (root == null || root.isBlank()) continue;
+        String value = root.trim();
+        if (value.endsWith(File.separator + "*")) value = value.substring(0, value.length() - 2);
+        Path path = Path.of(value).toAbsolutePath().normalize();
+        if (!Files.exists(path)) {
+          System.err.println("[YouMeKa JavaInterop] missing classpath entry: " + path);
+          continue;
+        }
         if (Files.isDirectory(path)) {
-          try {
-            urls.add(path.toUri().toURL());
-            try (var stream = Files.walk(path, 5)) {
-              stream.filter(Files::isRegularFile)
-                  .filter(p -> p.getFileName().toString().toLowerCase().endsWith(".jar"))
-                  .forEach(p -> {
-                    try { urls.add(p.toUri().toURL()); }
-                    catch (Exception e) { throw new IllegalStateException("Invalid JAR path: " + p, e); }
-                  });
-            }
+          entries.add(path);
+          try (var walk = Files.walk(path, 6)) {
+            walk.filter(Files::isRegularFile)
+                .filter(file -> file.getFileName().toString().toLowerCase().endsWith(".jar"))
+                .sorted(Comparator.comparing(Path::toString))
+                .forEach(entries::add);
           } catch (IOException e) {
-            throw new IllegalArgumentException("Cannot scan ymk.classpath directory: " + path, e);
+            throw new IllegalStateException("Cannot scan -D" + PROPERTY + " directory " + path, e);
           }
-        } else if (Files.isRegularFile(path) && path.toString().toLowerCase().endsWith(".jar")) {
-          try { urls.add(path.toUri().toURL()); }
-          catch (Exception e) { throw new IllegalArgumentException("Invalid JAR path: " + path, e); }
+        } else if (path.toString().toLowerCase().endsWith(".jar")) {
+          entries.add(path);
         }
       }
 
-      if (urls.isEmpty()) {
-        throw new IllegalArgumentException("No JAR files or class directories found in -Dymk.classpath=" + classpath);
+      List<URL> urls = new ArrayList<>();
+      for (Path entry : entries) {
+        try {
+          urls.add(entry.toUri().toURL());
+        } catch (MalformedURLException e) {
+          throw new IllegalStateException("Invalid external classpath entry: " + entry, e);
+        }
       }
-      externalLoader = new URLClassLoader(urls.toArray(URL[]::new), JavaPackage.class.getClassLoader());
-      configuredClasspath = classpath;
-      return externalLoader;
+      if (urls.isEmpty()) {
+        throw new IllegalArgumentException("No classes or JARs found in -D" + PROPERTY + "=" + configured);
+      }
+
+      ClassLoader parent = Thread.currentThread().getContextClassLoader();
+      if (parent == null) parent = JavaPackage.class.getClassLoader();
+      URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), parent);
+      externalLoader = loader;
+      lastPath = configured;
+      Thread.currentThread().setContextClassLoader(loader);
+      System.err.println("[YouMeKa JavaInterop] loaded " + urls.size()
+          + " external classpath entries from -D" + PROPERTY + "=" + configured);
+      return loader;
     }
   }
 
