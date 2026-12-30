@@ -1,0 +1,88 @@
+// YouMeKa FastLoop — NumPy-inspired bulk numeric traversal.
+// The Java helper performs each full array operation in one compiled loop.
+// Run from the project root after building the helper JAR:
+// java -Dymk.classpath=lib -jar YMK-0.0.9rc1.jar examples/fast_array_showcase.ymk
+
+var FastArray = io.github.yumika.math.FastArray;
+var FastLoop = io.github.yumika.math.FastLoop;
+var FastMatrix = io.github.yumika.math.FastMatrix;
+var CliffordAttractorKernel = io.github.yumika.math.CliffordAttractorKernel;
+
+print "============================================================";
+print "          YouMeKa FastLoop / FastArray Showcase";
+print "============================================================";
+
+fun check(name, condition) {
+    if (condition) print("[PASS] " + name);
+    else print("[FAIL] " + name);
+}
+
+// 1. Vector construction and basic metadata.
+var a = FastArray.of(1.0, 2.0, 3.0, 4.0, 5.0);
+var b = FastArray.linspace(10.0, 50.0, 5);
+var r = FastLoop.range(0.0, 10.0, 2.0);
+var fromYmkList = FastArray.fromList([2.0, 4.0, 6.0]);
+check("array factories", a.length() == 5 and b.get(4) == 50.0 and r.length() == 5);
+check("convert a YMK list", fromYmkList.length() == 3 and fromYmkList.get(2) == 6.0);
+check("array index and put", a.get(0) == 1.0 and a.put(0, 9.0).get(0) == 9.0);
+
+// 2. Vectorized arithmetic; each expression is one Java-side traversal.
+var c = FastLoop.binary(a, b, "add");
+var d = FastLoop.scalar(c, "mul", 0.5);
+var e = FastLoop.unary(d, "sqrt");
+check("elementwise add", c.get(0) == 19.0 and c.get(4) == 55.0);
+check("scalar multiply", d.get(0) == 9.5 and d.get(4) == 27.5);
+check("unary sqrt", e.get(0) > 3.0 and e.get(4) > 5.0);
+
+// 3. Fused operations and reductions avoid intermediate interpreted loops.
+var fused = FastLoop.affine(b, 2.0, 1.0);
+var saxpy = FastLoop.saxpy(3.0, a, b);
+var sum = FastLoop.reduce(b, "sum");
+var mean = FastLoop.reduce(b, "mean");
+var squareSum = FastLoop.sumSquares(b);
+check("fused affine traversal", fused.get(0) == 21.0 and fused.get(4) == 101.0);
+check("SAXPY fused traversal", saxpy.get(0) == 37.0 and saxpy.get(4) == 65.0);
+check("reductions", sum == 150.0 and mean == 30.0 and squareSum == 5500.0);
+
+// 4. Masks, filtering, cumulative operations.
+var mask = b.greaterThan(25.0);
+var selected = b.select(mask);
+var prefix = r.cumulativeSum();
+var diffs = b.difference();
+check("comparison masks and selection", selected.length() == 3 and selected.get(0) == 30.0);
+check("cumulative sum and difference", prefix.get(4) == 20.0 and diffs.get(0) == 10.0);
+
+// 5. Dense matrices: row-major storage and cache-friendly matrix multiplication.
+var identity = FastMatrix.identity(3);
+var transform = FastMatrix.zeros(3, 3);
+transform.put(0, 0, 2.0);
+transform.put(1, 1, 3.0);
+transform.put(2, 2, 4.0);
+var matrixProduct = transform.matmul(identity);
+var vector = FastArray.of(1.0, 2.0, 3.0);
+var transformed = matrixProduct.multiply(vector);
+check("matrix multiplication", matrixProduct.get(2, 2) == 4.0);
+check("matrix-vector multiplication", transformed.get(0) == 2.0 and transformed.get(2) == 12.0);
+
+// 6. A real numerical workload based on the uploaded Clifford attractor.
+// Its recurrence is sequential (the next point depends on the previous one),
+// so the complete loop runs as one compiled Java kernel call per batch.
+var attractor = CliffordAttractorKernel.defaults();
+var points = attractor.generate(50000);
+check("Clifford attractor batch", points.rows() == 50000 and points.columns() == 2);
+check("attractor finite output", points.get(49999, 0) == points.get(49999, 0));
+
+// 7. A large vector batch for timing. This does not include VM start-up.
+var clockStart = clock();
+var angles = FastArray.linspace(0.0, 6.283185307179586, 500000);
+var waves = FastLoop.unary(angles, "sin");
+var weighted = FastLoop.affine(waves, 0.25, 0.75);
+var checksum = FastLoop.reduce(weighted, "sum");
+var elapsedMs = (clock() - clockStart) * 1000.0;
+print("500,000 values: sin + affine + reduction in approximately " + elapsedMs + " ms");
+print("checksum=" + checksum);
+
+print "------------------------------------------------------------";
+print "FastLoop showcase complete.";
+print "Use bulk operations instead of calling a YMK function once per element.";
+print "============================================================";
