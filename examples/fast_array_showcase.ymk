@@ -3,10 +3,10 @@
 // Run from the project root after building the helper JAR:
 // java -Dymk.classpath=lib -jar YMK-0.0.9rc1.jar examples/fast_array_showcase.ymk
 
-var FastArray = org.yumika.math.FastArray;
-var FastLoop = org.yumika.math.FastLoop;
-var FastMatrix = org.yumika.math.FastMatrix;
-var CliffordAttractorKernel = org.yumika.math.CliffordAttractorKernel;
+var FastArray = io.github.yumika.math.FastArray;
+var FastLoop = io.github.yumika.math.FastLoop;
+var FastMatrix = io.github.yumika.math.FastMatrix;
+var CliffordAttractorKernel = io.github.yumika.math.CliffordAttractorKernel;
 
 print "============================================================";
 print "          YouMeKa FastLoop / FastArray Showcase";
