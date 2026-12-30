@@ -1,0 +1,214 @@
+// TRON LIGHTCYCLES — two-player arcade game in YouMeKa Lang.
+// P1: W/A/S/D. P2: Arrow keys. R: restart. ESC: quit.
+
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL11;
+var Math = java.lang.Math;
+
+var W = 1000;
+var H = 700;
+var CELL = 20;
+var COLS = W / CELL;
+var ROWS = H / CELL;
+
+GLFW.glfwInit();
+var window = GLFW.glfwCreateWindow(W, H, "TRON LIGHTCYCLES | WASD vs ARROWS", 0, 0);
+if (window == 0) {
+    print("Could not create GLFW window. Check LWJGL 3.3.6 natives and display server.");
+} else {
+    GLFW.glfwMakeContextCurrent(window);
+    lwjgl.opengl.GL.createCapabilities();
+    GLFW.glfwSwapInterval(1);
+    GL.glViewport(0, 0, W, H);
+    GL.glEnable(GL.GL_BLEND);
+    GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA);
+    GL.glMatrixMode(GL.GL_PROJECTION);
+    GL.glLoadIdentity();
+    GL.glOrtho(0, W, H, 0, -1, 1);
+    GL.glMatrixMode(GL.GL_MODELVIEW);
+    GL.glLoadIdentity();
+
+    var grid = [];
+    var p1x = 10;
+    var p1y = 17;
+    var p1dx = 1;
+    var p1dy = 0;
+    var p2x = 39;
+    var p2y = 17;
+    var p2dx = -1;
+    var p2dy = 0;
+    var alive = true;
+    var winner = 0;
+    var moveDelay = 0.095;
+    var moveClock = 0.0;
+    var lastW = false; var lastA = false; var lastS = false; var lastD = false;
+    var lastUp = false; var lastDown = false; var lastLeft = false; var lastRight = false;
+    var lastR = false;
+    var titleTick = 0;
+
+    var resetGame = fun() {
+        grid = [];
+        for (var cell = 0; cell < COLS * ROWS; cell = cell + 1) grid.add(0);
+        p1x = 10; p1y = 17; p1dx = 1; p1dy = 0;
+        p2x = 39; p2y = 17; p2dx = -1; p2dy = 0;
+        grid[p1y * COLS + p1x] = 1;
+        grid[p2y * COLS + p2x] = 2;
+        alive = true; winner = 0; moveClock = 0.0;
+    };
+
+    var turn = fun(player, dx, dy) {
+        if (player == 1) {
+            if (dx != -p1dx or dy != -p1dy) { p1dx = dx; p1dy = dy; }
+        } else {
+            if (dx != -p2dx or dy != -p2dy) { p2dx = dx; p2dy = dy; }
+        }
+    };
+
+    var crash = fun(x, y) {
+        if (x < 0 or x >= COLS or y < 0 or y >= ROWS) return true;
+        if (grid[y * COLS + x] != 0) return true;
+        return false;
+    };
+
+    var step = fun() {
+        if (!alive) return;
+        var nx1 = p1x + p1dx; var ny1 = p1y + p1dy;
+        var nx2 = p2x + p2dx; var ny2 = p2y + p2dy;
+        var hit1 = crash(nx1, ny1);
+        var hit2 = crash(nx2, ny2);
+        // Head-on collision: both cycles crash on the same empty cell.
+        if (nx1 == nx2 and ny1 == ny2) { hit1 = true; hit2 = true; }
+        if (hit1 or hit2) {
+            alive = false;
+            if (hit1 and hit2) winner = 0;
+            else if (hit1) winner = 2;
+            else winner = 1;
+            return;
+        }
+        p1x = nx1; p1y = ny1;
+        p2x = nx2; p2y = ny2;
+        grid[p1y * COLS + p1x] = 1;
+        grid[p2y * COLS + p2x] = 2;
+    };
+
+    resetGame();
+    var lastTime = GLFW.glfwGetTime();
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        var now = GLFW.glfwGetTime();
+        var dt = Math.max(0.0, Math.min(now - lastTime, 0.05));
+        lastTime = now;
+        GLFW.glfwPollEvents();
+
+        var kW = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_W) == GLFW.GLFW_PRESS;
+        var kA = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_A) == GLFW.GLFW_PRESS;
+        var kS = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_S) == GLFW.GLFW_PRESS;
+        var kD = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_D) == GLFW.GLFW_PRESS;
+        var kUp = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_UP) == GLFW.GLFW_PRESS;
+        var kDown = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_DOWN) == GLFW.GLFW_PRESS;
+        var kLeft = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_LEFT) == GLFW.GLFW_PRESS;
+        var kRight = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_RIGHT) == GLFW.GLFW_PRESS;
+        var kR = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_R) == GLFW.GLFW_PRESS;
+        var esc = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS;
+
+        if (alive) {
+            if (kW and not lastW) turn(1, 0, -1);
+            if (kS and not lastS) turn(1, 0, 1);
+            if (kA and not lastA) turn(1, -1, 0);
+            if (kD and not lastD) turn(1, 1, 0);
+            if (kUp and not lastUp) turn(2, 0, -1);
+            if (kDown and not lastDown) turn(2, 0, 1);
+            if (kLeft and not lastLeft) turn(2, -1, 0);
+            if (kRight and not lastRight) turn(2, 1, 0);
+            moveClock = moveClock + dt;
+            while (moveClock >= moveDelay and alive) {
+                moveClock = moveClock - moveDelay;
+                step();
+            }
+        }
+        if (kR and not lastR) resetGame();
+        if (esc) GLFW.glfwSetWindowShouldClose(window, true);
+        lastW = kW; lastA = kA; lastS = kS; lastD = kD;
+        lastUp = kUp; lastDown = kDown; lastLeft = kLeft; lastRight = kRight;
+        lastR = kR;
+
+        titleTick = titleTick + 1;
+        if (titleTick >= 20) {
+            var state = "P1 CYAN vs P2 ORANGE";
+            if (!alive) {
+                if (winner == 1) state = "PLAYER 1 WINS - PRESS R";
+                else if (winner == 2) state = "PLAYER 2 WINS - PRESS R";
+                else state = "DRAW - PRESS R";
+            }
+            GLFW.glfwSetWindowTitle(window, "TRON LIGHTCYCLES | " + state);
+            titleTick = 0;
+        }
+
+        // Neon arena and subtle grid.
+        GL.glClearColor(0.008, 0.015, 0.045, 1.0);
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT);
+        GL.glLoadIdentity();
+        GL.glLineWidth(1.0);
+        GL.glColor4f(0.10, 0.23, 0.38, 0.30);
+        GL.glBegin(GL.GL_LINES);
+        for (var x = 0; x <= COLS; x = x + 1) {
+            GL.glVertex2f(x * CELL, 0); GL.glVertex2f(x * CELL, H);
+        }
+        for (var y = 0; y <= ROWS; y = y + 1) {
+            GL.glVertex2f(0, y * CELL); GL.glVertex2f(W, y * CELL);
+        }
+        GL.glEnd();
+
+        // Glowing trails.
+        for (var y = 0; y < ROWS; y = y + 1) {
+            for (var x = 0; x < COLS; x = x + 1) {
+                var owner = grid[y * COLS + x];
+                if (owner != 0) {
+                    var px = x * CELL + 2;
+                    var py = y * CELL + 2;
+                    if (owner == 1) {
+                        GL.glColor4f(0.0, 0.85, 1.0, 0.20);
+                        GL.glBegin(GL.GL_QUADS);
+                        GL.glVertex2f(px - 2, py - 2); GL.glVertex2f(px + CELL, py - 2);
+                        GL.glVertex2f(px + CELL, py + CELL); GL.glVertex2f(px - 2, py + CELL);
+                        GL.glEnd();
+                        GL.glColor3f(0.10, 0.88, 1.0);
+                    } else {
+                        GL.glColor4f(1.0, 0.35, 0.05, 0.20);
+                        GL.glBegin(GL.GL_QUADS);
+                        GL.glVertex2f(px - 2, py - 2); GL.glVertex2f(px + CELL, py - 2);
+                        GL.glVertex2f(px + CELL, py + CELL); GL.glVertex2f(px - 2, py + CELL);
+                        GL.glEnd();
+                        GL.glColor3f(1.0, 0.38, 0.08);
+                    }
+                    GL.glBegin(GL.GL_QUADS);
+                    GL.glVertex2f(px, py); GL.glVertex2f(px + CELL - 4, py);
+                    GL.glVertex2f(px + CELL - 4, py + CELL - 4); GL.glVertex2f(px, py + CELL - 4);
+                    GL.glEnd();
+                }
+            }
+        }
+
+        // Bright cycle heads.
+        GL.glColor3f(0.72, 0.98, 1.0);
+        GL.glBegin(GL.GL_QUADS);
+        GL.glVertex2f(p1x * CELL, p1y * CELL); GL.glVertex2f((p1x + 1) * CELL, p1y * CELL);
+        GL.glVertex2f((p1x + 1) * CELL, (p1y + 1) * CELL); GL.glVertex2f(p1x * CELL, (p1y + 1) * CELL);
+        GL.glEnd();
+        GL.glColor3f(1.0, 0.88, 0.66);
+        GL.glBegin(GL.GL_QUADS);
+        GL.glVertex2f(p2x * CELL, p2y * CELL); GL.glVertex2f((p2x + 1) * CELL, p2y * CELL);
+        GL.glVertex2f((p2x + 1) * CELL, (p2y + 1) * CELL); GL.glVertex2f(p2x * CELL, (p2y + 1) * CELL);
+        GL.glEnd();
+
+        // Arena border.
+        GL.glLineWidth(3.0);
+        GL.glColor3f(0.12, 0.55, 0.85);
+        GL.glBegin(GL.GL_LINE_LOOP);
+        GL.glVertex2f(1, 1); GL.glVertex2f(W - 1, 1);
+        GL.glVertex2f(W - 1, H - 1); GL.glVertex2f(1, H - 1);
+        GL.glEnd();
+        GLFW.glfwSwapBuffers(window);
+    }
+    GLFW.glfwDestroyWindow(window);
+    GLFW.glfwTerminate();
+}
