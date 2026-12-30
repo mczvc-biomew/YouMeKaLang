@@ -61,6 +61,11 @@ public class Interpreter implements
 
   void initJavaPackage(Environment globals) {
     globals.define("java", new JavaPackage("java"));
+    globals.define("io", new JavaPackage("io"));
+    // Script-friendly aliases for the bundled program Console API.
+    JavaPackage yumikaPackage = new JavaPackage("io.github.yumika");
+    globals.define("Console", yumikaPackage.get("Console"));
+    globals.define("ConsoleOutputStream", yumikaPackage.get("ConsoleOutputStream"));
     // LWJGL is exposed through the normal Java reflection bridge. The
     // libraries are optional at compile time and must be on the runtime classpath.
     globals.define("org", new JavaPackage("org"));

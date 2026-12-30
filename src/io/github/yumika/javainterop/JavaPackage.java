@@ -113,6 +113,19 @@ public class JavaPackage {
       }
 
       List<URL> urls = new ArrayList<>();
+
+      // Include the running YouMeKa application itself. Game/helper classes
+      // must be defined by the same loader that owns the external libraries,
+      // otherwise their symbolic references (for example GLFWErrorCallback)
+      // are resolved by the parent loader and fail with NoClassDefFoundError.
+      try {
+        URL applicationLocation = JavaPackage.class.getProtectionDomain()
+            .getCodeSource().getLocation();
+        if (applicationLocation != null) urls.add(applicationLocation);
+      } catch (SecurityException ignored) {
+        // The application location may be unavailable in restricted runtimes.
+      }
+
       for (Path entry : entries) {
         try {
           urls.add(entry.toUri().toURL());
@@ -126,13 +139,49 @@ public class JavaPackage {
 
       ClassLoader parent = Thread.currentThread().getContextClassLoader();
       if (parent == null) parent = JavaPackage.class.getClassLoader();
-      URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), parent);
+      URLClassLoader loader = new DependencyAwareClassLoader(
+          urls.toArray(URL[]::new), parent);
       externalLoader = loader;
       lastPath = configured;
       Thread.currentThread().setContextClassLoader(loader);
       System.err.println("[YouMeKa JavaInterop] loaded " + urls.size()
           + " external classpath entries from -D" + PROPERTY + "=" + configured);
       return loader;
+    }
+  }
+
+
+  /**
+   * Loads MinecraftGame (and its nested classes) from the combined application
+   * + dependency URLs before asking the parent. This is deliberately narrow:
+   * the YouMeKa interpreter and JavaInterop classes remain parent-loaded, so
+   * interpreter object identity is never duplicated.
+   */
+  private static final class DependencyAwareClassLoader extends URLClassLoader {
+    private static final String GAME_PREFIX = "io.github.yumika.MinecraftGame";
+
+    DependencyAwareClassLoader(URL[] urls, ClassLoader parent) {
+      super(urls, parent);
+    }
+
+    @Override
+    protected Class<?> loadClass(String name, boolean resolve)
+        throws ClassNotFoundException {
+      if (name.equals(GAME_PREFIX) || name.startsWith(GAME_PREFIX + "$")) {
+        synchronized (getClassLoadingLock(name)) {
+          Class<?> loaded = findLoadedClass(name);
+          if (loaded == null) {
+            try {
+              loaded = findClass(name);
+            } catch (ClassNotFoundException ignored) {
+              loaded = super.loadClass(name, false);
+            }
+          }
+          if (resolve) resolveClass(loaded);
+          return loaded;
+        }
+      }
+      return super.loadClass(name, resolve);
     }
   }
 
