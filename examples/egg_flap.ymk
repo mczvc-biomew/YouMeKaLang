@@ -1,0 +1,199 @@
+// EGG FLAP — a physics-based Flappy Bird-style game. No machine learning.
+// Controls: SPACE = flap, R = restart after a crash, ESC = quit.
+
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL11;
+var Math = java.lang.Math;
+
+var W = 960;
+var H = 640;
+GLFW.glfwInit();
+var window = GLFW.glfwCreateWindow(W, H, "EGG FLAP | SPACE flap | R restart | ESC quit", 0, 0);
+if (window == 0) {
+    print("Could not create GLFW window. Check LWJGL 3.3.6 natives and display server.");
+} else {
+    GLFW.glfwMakeContextCurrent(window);
+    lwjgl.opengl.GL.createCapabilities();
+    GLFW.glfwSwapInterval(1);
+    GL.glViewport(0, 0, W, H);
+    GL.glEnable(GL.GL_BLEND);
+    GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA);
+    GL.glMatrixMode(GL.GL_PROJECTION);
+    GL.glLoadIdentity();
+    GL.glOrtho(0, W, H, 0, -1, 1);
+    GL.glMatrixMode(GL.GL_MODELVIEW);
+    GL.glLoadIdentity();
+
+    var rand = fun(min, max) { return min + Math.random() * (max - min); };
+    var clamp = fun(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+
+    var birdX = 190.0;
+    var birdY = 300.0;
+    var birdV = 0.0;
+    // SI-like per-second motion: acceleration, velocity and displacement use dt.
+    var gravity = 1450.0;
+    var flapPower = -455.0;
+    var pipeSpeed = 192.0;
+    var pipeW = 78.0;
+    var gapSize = 190.0;
+    var pipes = [];
+    var score = 0;
+    var bestScore = 0;
+    var alive = true;
+    var lastSpace = false;
+    var lastR = false;
+    var titleTick = 0;
+
+    var addPipe = fun(x) {
+        var gapY = rand(150.0, H - 150.0);
+        pipes.add([x, gapY, 0]);
+    };
+    var resetGame = fun() {
+        birdY = 300.0;
+        birdV = 0.0;
+        pipes = [];
+        addPipe(620.0);
+        addPipe(980.0);
+        addPipe(1340.0);
+        score = 0;
+        alive = true;
+    };
+    var die = fun() {
+        if (alive) alive = false;
+    };
+    var flap = fun() { birdV = flapPower; };
+
+    resetGame();
+    var lastTime = GLFW.glfwGetTime();
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        var now = GLFW.glfwGetTime();
+        var dt = clamp(now - lastTime, 0.0, 0.05);
+        lastTime = now;
+        GLFW.glfwPollEvents();
+        var space = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
+        var rKey = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_R) == GLFW.GLFW_PRESS;
+        var esc = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS;
+        if (space and not lastSpace and alive) flap();
+        if (rKey and not lastR) resetGame();
+        if (esc) GLFW.glfwSetWindowShouldClose(window, true);
+        lastSpace = space; lastR = rKey;
+        titleTick = titleTick + 1;
+        if (titleTick >= 20) {
+            var stateLabel = "PLAYING";
+            if (!alive) stateLabel = "GAME OVER - PRESS R";
+            GLFW.glfwSetWindowTitle(window, "EGG FLAP | " + stateLabel + " | Score " + score + " | Best " + bestScore);
+            titleTick = 0;
+        }
+
+        if (alive) {
+            birdV = birdV + gravity * dt;
+            birdY = birdY + birdV * dt;
+            for (var i = 0; i < pipes.length; i = i + 1) {
+                var pipe = pipes[i];
+                pipe[0] = pipe[0] - pipeSpeed * dt;
+                var px = pipe[0];
+                var gy = pipe[1];
+                if (pipe[2] == 0 and px + pipeW < birdX) {
+                    pipe[2] = 1;
+                    score = score + 1;
+                    if (score > bestScore) bestScore = score;
+                }
+                if (birdX + 15.0 > px and birdX - 15.0 < px + pipeW) {
+                    if (birdY - 13.0 < gy - gapSize / 2.0 or birdY + 13.0 > gy + gapSize / 2.0) die();
+                }
+            }
+            if (pipes[0][0] < -pipeW) {
+                var remaining = [];
+                for (var p = 1; p < pipes.length; p = p + 1) remaining.add(pipes[p]);
+                pipes = remaining;
+                addPipe(pipes[pipes.length - 1][0] + 360.0);
+            }
+            if (birdY < 12.0 or birdY > H - 12.0) die();
+        } else {
+            // Wait for the player to press R before restarting.
+        }
+
+        // Render.
+        GL.glClearColor(0.025, 0.055, 0.11, 1.0);
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT);
+        GL.glLoadIdentity();
+
+        // Background stars.
+        GL.glPointSize(2.0);
+        GL.glColor3f(0.20, 0.34, 0.48);
+        GL.glBegin(GL.GL_POINTS);
+        for (var s = 0; s < 55; s = s + 1) GL.glVertex2f((s * 173 + 41), (s * 97 + 29));
+        GL.glEnd();
+
+        // Pipes and luminous edges.
+        for (var i = 0; i < pipes.length; i = i + 1) {
+            var px = pipes[i][0];
+            var gy = pipes[i][1];
+            GL.glColor3f(0.08, 0.68, 0.43);
+            GL.glBegin(GL.GL_QUADS);
+            GL.glVertex2f(px, 0); GL.glVertex2f(px + pipeW, 0);
+            GL.glVertex2f(px + pipeW, gy - gapSize / 2.0); GL.glVertex2f(px, gy - gapSize / 2.0);
+            GL.glVertex2f(px, gy + gapSize / 2.0); GL.glVertex2f(px + pipeW, gy + gapSize / 2.0);
+            GL.glVertex2f(px + pipeW, H); GL.glVertex2f(px, H);
+            GL.glEnd();
+            GL.glColor3f(0.28, 1.0, 0.70);
+            GL.glLineWidth(4.0);
+            GL.glBegin(GL.GL_LINES);
+            GL.glVertex2f(px + 4, 0); GL.glVertex2f(px + 4, gy - gapSize / 2.0);
+            GL.glVertex2f(px + 4, gy + gapSize / 2.0); GL.glVertex2f(px + 4, H);
+            GL.glEnd();
+        }
+
+        // Egg glow. Rotate the egg with its vertical velocity: nose tips down
+        // while falling and levels out during an upward flap.
+        var eggAngle = clamp(birdV * 0.10, -28.0, 78.0);
+        GL.glPushMatrix();
+        GL.glTranslatef(birdX, birdY, 0.0);
+        GL.glRotatef(eggAngle, 0.0, 0.0, 1.0);
+
+        GL.glColor4f(1.0, 0.78, 0.12, 0.18);
+        GL.glBegin(GL.GL_TRIANGLE_FAN);
+        GL.glVertex2f(0.0, 0.0);
+        for (var a = 0; a <= 32; a = a + 1) {
+            var angle = a * 6.283185307179586 / 32.0;
+            GL.glVertex2f(Math.cos(angle) * 24.0, Math.sin(angle) * 27.0);
+        }
+        GL.glEnd();
+
+        // Egg silhouette: narrower at the top, fuller toward the bottom.
+        GL.glColor3f(0.96, 0.91, 0.76);
+        GL.glBegin(GL.GL_TRIANGLE_FAN);
+        GL.glVertex2f(0.0, 0.0);
+        for (var a = 0; a <= 40; a = a + 1) {
+            var angle = a * 6.283185307179586 / 40.0;
+            var sn = Math.sin(angle);
+            var radiusX = 10.0 + 3.0 * sn;
+            GL.glVertex2f(Math.cos(angle) * radiusX, sn * 16.0);
+        }
+        GL.glEnd();
+
+        // Warm shell highlight and a small face.
+        GL.glColor3f(1.0, 0.98, 0.88);
+        GL.glPointSize(3.0);
+        GL.glBegin(GL.GL_POINTS);
+        GL.glVertex2f(-4.0, -7.0);
+        GL.glVertex2f(-2.0, -9.0);
+        GL.glEnd();
+        GL.glColor3f(0.08, 0.10, 0.14);
+        GL.glPointSize(3.5);
+        GL.glBegin(GL.GL_POINTS);
+        GL.glVertex2f(4.0, -3.0);
+        GL.glEnd();
+        GL.glColor3f(1.0, 0.55, 0.12);
+        GL.glBegin(GL.GL_TRIANGLES);
+        GL.glVertex2f(8.0, 1.0);
+        GL.glVertex2f(16.0, 4.0);
+        GL.glVertex2f(8.0, 6.0);
+        GL.glEnd();
+        GL.glPopMatrix();
+
+        GLFW.glfwSwapBuffers(window);
+    }
+    GLFW.glfwDestroyWindow(window);
+    GLFW.glfwTerminate();
+}
