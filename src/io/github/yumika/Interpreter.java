@@ -65,9 +65,6 @@ public class Interpreter implements
     // libraries are optional at compile time and must be on the runtime classpath.
     globals.define("org", new JavaPackage("org"));
     globals.define("lwjgl", new JavaPackage("org.lwjgl"));
-    // Project-local extension namespace for compiled helpers called from YMK.
-    globals.define("io", new JavaPackage("io"));
-    globals.define("fractal", new JavaPackage("io.github.yumika.fractal"));
     globals.define("Math", new YmkMath(this));
   }
 
@@ -426,6 +423,11 @@ public class Interpreter implements
   }
 
   @Override
+  public Void visitBreakStmt(Stmt.BreakStmt stmt) {
+    throw new Stmt.Break();
+  }
+
+  @Override
   public Void visitExpressionStmt(Stmt.Expression stmt) {
     evaluate(stmt.expression);
     return null;
@@ -528,7 +530,11 @@ public class Interpreter implements
       // Define or overwrite variable in current environment
 //      beginScope();
       environment.define(stmt.variable.lexeme, value);
-      execute(stmt.body);
+      try {
+        execute(stmt.body);
+      } catch (Stmt.Break stopLoop) {
+        break;
+      }
 //      endScope();
     }
 
@@ -777,6 +783,8 @@ public class Interpreter implements
       while (isTruthy(evaluate(stmt.condition))) {
         try {
           execute(stmt.body);
+        } catch (Stmt.Break stopLoop) {
+          break;
         } catch (GeneratorInterpreter.YieldException yield) {
           throw yield;
         }
@@ -1157,6 +1165,7 @@ public class Interpreter implements
     if ("__class__".equals(expr.name.lexeme)) {
       return getTypeName(object);
     }
+
     // Support for Java interop
     if (object instanceof JavaPackage) {
       return ((JavaPackage) object).get(expr.name.lexeme);
