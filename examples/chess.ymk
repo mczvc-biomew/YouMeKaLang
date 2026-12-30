@@ -1,0 +1,591 @@
+// YouMeKa Chess — full local two-player chess rules prototype.
+// Board storage, legal move generation, check, castling, en passant,
+// promotion, checkmate and stalemate are implemented in YouMeKa Lang.
+// Java Swing is only the board display and mouse-click adapter.
+
+var ChessUI = io.github.yumika.chess.ChessBoardUI;
+var Thread = java.lang.Thread;
+var Double = java.lang.Double;
+var Math = java.lang.Math;
+var ui = ChessUI();
+
+var board = [];
+var sideToMove = "w";
+var whiteKingSide = 1;
+var whiteQueenSide = 1;
+var blackKingSide = 1;
+var blackQueenSide = 1;
+var enPassantSquare = -1;
+var halfmoveClock = 0;
+var fullmoveNumber = 1;
+var selectedSquare = -1;
+var legalTargets = ",";
+var flipped = false;
+var gameOver = false;
+var statusText = "White to move";
+var moveHistory = "";
+var moveCount = 0;
+
+var DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+var KNIGHT_STEPS = [
+    [-2, -1], [-2, 1], [-1, -2], [-1, 2],
+    [1, -2], [1, 2], [2, -1], [2, 1]
+];
+var KING_DIRECTIONS = [
+    [-1, 0], [1, 0], [0, -1], [0, 1],
+    [-1, -1], [-1, 1], [1, -1], [1, 1]
+];
+
+fun initialPosition() {
+    board = [
+        "r", "n", "b", "q", "k", "b", "n", "r",
+        "p", "p", "p", "p", "p", "p", "p", "p",
+        ".", ".", ".", ".", ".", ".", ".", ".",
+        ".", ".", ".", ".", ".", ".", ".", ".",
+        ".", ".", ".", ".", ".", ".", ".", ".",
+        ".", ".", ".", ".", ".", ".", ".", ".",
+        "P", "P", "P", "P", "P", "P", "P", "P",
+        "R", "N", "B", "Q", "K", "B", "N", "R"
+    ];
+    sideToMove = "w";
+    whiteKingSide = 1;
+    whiteQueenSide = 1;
+    blackKingSide = 1;
+    blackQueenSide = 1;
+    enPassantSquare = -1;
+    halfmoveClock = 0;
+    fullmoveNumber = 1;
+    selectedSquare = -1;
+    legalTargets = ",";
+    gameOver = false;
+    statusText = "White to move — select a piece";
+    moveHistory = "New game\n";
+    moveCount = 0;
+}
+
+fun inside(row, col) {
+    return row >= 0 and row < 8 and col >= 0 and col < 8;
+}
+
+fun squareIndex(row, col) {
+    return row * 8 + col;
+}
+
+fun rowOf(square) {
+    return Math.floor(square / 8);
+}
+
+fun colOf(square) {
+    return square - Math.floor(square / 8) * 8;
+}
+
+fun intText(value) {
+    var n = Math.floor(value);
+    if (n == 0) return "0";
+    var result = "";
+    while (n > 0) {
+        var digit = n - Math.floor(n / 10) * 10;
+        result = DIGITS[digit] + result;
+        n = Math.floor(n / 10);
+    }
+    return result;
+}
+
+fun isEmpty(square) {
+    return board[square] == ".";
+}
+
+fun pieceSide(piece) {
+    if (piece == ".") return "";
+    if (piece == piece.upper()) return "w";
+    return "b";
+}
+
+fun isEnemy(piece, side) {
+    // A king is attacked/checkmated, never captured as a legal move.
+    return piece != "." and pieceSide(piece) != side and piece.upper() != "K";
+}
+
+fun squareName(square) {
+    var file = "a";
+    var col = colOf(square);
+    if (col == 0) file = "a";
+    else if (col == 1) file = "b";
+    else if (col == 2) file = "c";
+    else if (col == 3) file = "d";
+    else if (col == 4) file = "e";
+    else if (col == 5) file = "f";
+    else if (col == 6) file = "g";
+    else file = "h";
+    return file + intText(8 - rowOf(square));
+}
+
+fun sideName(side) {
+    if (side == "w") return "White";
+    return "Black";
+}
+
+fun otherSide(side) {
+    if (side == "w") return "b";
+    return "w";
+}
+
+// Moves are encoded as "destination,flag;" to keep the rules engine native to YMK.
+fun appendMove(moves, destination, flag) {
+    return moves + intText(destination) + "," + flag + ";";
+}
+
+fun findKing(side) {
+    var wanted = "K";
+    if (side == "b") wanted = "k";
+    for (var i = 0; i < 64; i = i + 1) {
+        if (board[i] == wanted) return i;
+    }
+    return -1;
+}
+
+fun squareAttacked(target, bySide) {
+    var tr = rowOf(target);
+    var tc = colOf(target);
+
+    // Pawn attacks are checked from the pawn's source squares.
+    var pawn = "p";
+    var pawnSourceRow = tr - 1;
+    if (bySide == "w") {
+        pawn = "P";
+        pawnSourceRow = tr + 1;
+    }
+    for (var dc = -1; dc <= 1; dc = dc + 2) {
+        var pc = tc + dc;
+        if (inside(pawnSourceRow, pc)) {
+            if (board[squareIndex(pawnSourceRow, pc)] == pawn) return true;
+        }
+    }
+
+    // Knight attacks.
+    var knight = "n";
+    if (bySide == "w") knight = "N";
+    for (var i = 0; i < 8; i = i + 1) {
+        var nr = tr + KNIGHT_STEPS[i][0];
+        var nc = tc + KNIGHT_STEPS[i][1];
+        if (inside(nr, nc) and board[squareIndex(nr, nc)] == knight) return true;
+    }
+
+    // Adjacent enemy king.
+    var king = "k";
+    if (bySide == "w") king = "K";
+    for (var i = 0; i < 8; i = i + 1) {
+        var kr = tr + KING_DIRECTIONS[i][0];
+        var kc = tc + KING_DIRECTIONS[i][1];
+        if (inside(kr, kc) and board[squareIndex(kr, kc)] == king) return true;
+    }
+
+    // Sliding rook, bishop and queen attacks. Orthogonal directions come first.
+    for (var d = 0; d < 8; d = d + 1) {
+        var dr = KING_DIRECTIONS[d][0];
+        var dc = KING_DIRECTIONS[d][1];
+        var distance = 1;
+        var rayActive = true;
+        while (distance < 8 and rayActive) {
+            var rr = tr + dr * distance;
+            var cc = tc + dc * distance;
+            if (!inside(rr, cc)) {
+                rayActive = false;
+            } else {
+                var occupant = board[squareIndex(rr, cc)];
+                if (occupant != ".") {
+                    if (pieceSide(occupant) == bySide) {
+                        var p = occupant.upper();
+                        if (d < 4 and (p == "R" or p == "Q")) return true;
+                        if (d >= 4 and (p == "B" or p == "Q")) return true;
+                    }
+                    rayActive = false;
+                }
+            }
+            distance = distance + 1;
+        }
+    }
+    return false;
+}
+
+fun inCheck(side) {
+    var kingSquare = findKing(side);
+    if (kingSquare < 0) return true;
+    return squareAttacked(kingSquare, otherSide(side));
+}
+
+fun canCastle(side, kingSide) {
+    if (side == "w") {
+        if (kingSide == 1) {
+            if (whiteKingSide == 0) return false;
+            if (board[60] != "K" or board[63] != "R") return false;
+            if (!isEmpty(61) or !isEmpty(62)) return false;
+            if (inCheck("w")) return false;
+            if (squareAttacked(61, "b") or squareAttacked(62, "b")) return false;
+            return true;
+        }
+        if (whiteQueenSide == 0) return false;
+        if (board[60] != "K" or board[56] != "R") return false;
+        if (!isEmpty(59) or !isEmpty(58) or !isEmpty(57)) return false;
+        if (inCheck("w")) return false;
+        if (squareAttacked(59, "b") or squareAttacked(58, "b")) return false;
+        return true;
+    }
+
+    if (kingSide == 1) {
+        if (blackKingSide == 0) return false;
+        if (board[4] != "k" or board[7] != "r") return false;
+        if (!isEmpty(5) or !isEmpty(6)) return false;
+        if (inCheck("b")) return false;
+        if (squareAttacked(5, "w") or squareAttacked(6, "w")) return false;
+        return true;
+    }
+    if (blackQueenSide == 0) return false;
+    if (board[4] != "k" or board[0] != "r") return false;
+    if (!isEmpty(3) or !isEmpty(2) or !isEmpty(1)) return false;
+    if (inCheck("b")) return false;
+    if (squareAttacked(3, "w") or squareAttacked(2, "w")) return false;
+    return true;
+}
+
+fun pseudoMoves(from) {
+    var moves = "";
+    var piece = board[from];
+    var side = pieceSide(piece);
+    var row = rowOf(from);
+    var col = colOf(from);
+    if (side == "") return moves;
+    var kind = piece.upper();
+
+    if (kind == "P") {
+        var direction = -1;
+        var startRow = 6;
+        if (side == "b") {
+            direction = 1;
+            startRow = 1;
+        }
+        var nextRow = row + direction;
+        if (inside(nextRow, col)) {
+            var forward = squareIndex(nextRow, col);
+            if (isEmpty(forward)) {
+                moves = appendMove(moves, forward, "N");
+                var doubleRow = row + direction * 2;
+                if (row == startRow and isEmpty(squareIndex(doubleRow, col))) {
+                    moves = appendMove(moves, squareIndex(doubleRow, col), "D");
+                }
+            }
+            for (var dc = -1; dc <= 1; dc = dc + 2) {
+                var captureCol = col + dc;
+                if (inside(nextRow, captureCol)) {
+                    var target = squareIndex(nextRow, captureCol);
+                    if (isEnemy(board[target], side)) moves = appendMove(moves, target, "N");
+                    if (target == enPassantSquare) moves = appendMove(moves, target, "E");
+                }
+            }
+        }
+        return moves;
+    }
+
+    if (kind == "N") {
+        for (var i = 0; i < 8; i = i + 1) {
+            var rr = row + KNIGHT_STEPS[i][0];
+            var cc = col + KNIGHT_STEPS[i][1];
+            if (inside(rr, cc)) {
+                var target = squareIndex(rr, cc);
+                if (board[target] == "." or isEnemy(board[target], side)) moves = appendMove(moves, target, "N");
+            }
+        }
+        return moves;
+    }
+
+    if (kind == "K") {
+        for (var i = 0; i < 8; i = i + 1) {
+            var rr = row + KING_DIRECTIONS[i][0];
+            var cc = col + KING_DIRECTIONS[i][1];
+            if (inside(rr, cc)) {
+                var target = squareIndex(rr, cc);
+                if (board[target] == "." or isEnemy(board[target], side)) moves = appendMove(moves, target, "N");
+            }
+        }
+        if (side == "w" and from == 60) {
+            if (canCastle("w", 1)) moves = appendMove(moves, 62, "CK");
+            if (canCastle("w", 0)) moves = appendMove(moves, 58, "CQ");
+        }
+        if (side == "b" and from == 4) {
+            if (canCastle("b", 1)) moves = appendMove(moves, 6, "CK");
+            if (canCastle("b", 0)) moves = appendMove(moves, 2, "CQ");
+        }
+        return moves;
+    }
+
+    // Sliding pieces.
+    for (var d = 0; d < 8; d = d + 1) {
+        var diagonal = d >= 4;
+        var allowed = true;
+        if (kind == "B" and !diagonal) allowed = false;
+        if (kind == "R" and diagonal) allowed = false;
+        if (allowed) {
+            var dr = KING_DIRECTIONS[d][0];
+            var dc = KING_DIRECTIONS[d][1];
+            var distance = 1;
+            var rayActive = true;
+            while (distance < 8 and rayActive) {
+                var rr = row + dr * distance;
+                var cc = col + dc * distance;
+                if (!inside(rr, cc)) {
+                    rayActive = false;
+                } else {
+                    var target = squareIndex(rr, cc);
+                    if (board[target] == ".") {
+                        moves = appendMove(moves, target, "N");
+                    } else {
+                        if (isEnemy(board[target], side)) moves = appendMove(moves, target, "N");
+                        rayActive = false;
+                    }
+                }
+                distance = distance + 1;
+            }
+        }
+    }
+    return moves;
+}
+
+fun wouldBeLegal(from, to, flag, side) {
+    var moving = board[from];
+    var captured = board[to];
+    var epCapturedSquare = -1;
+    var epCapturedPiece = ".";
+    var rookFrom = -1;
+    var rookTo = -1;
+    var rookPiece = ".";
+
+    board[from] = ".";
+    board[to] = moving;
+    if (flag == "E") {
+        epCapturedSquare = to + 8;
+        if (side == "b") epCapturedSquare = to - 8;
+        epCapturedPiece = board[epCapturedSquare];
+        board[epCapturedSquare] = ".";
+    }
+    if (flag == "CK") {
+        if (side == "w") { rookFrom = 63; rookTo = 61; }
+        else { rookFrom = 7; rookTo = 5; }
+        rookPiece = board[rookFrom];
+        board[rookFrom] = ".";
+        board[rookTo] = rookPiece;
+    }
+    if (flag == "CQ") {
+        if (side == "w") { rookFrom = 56; rookTo = 59; }
+        else { rookFrom = 0; rookTo = 3; }
+        rookPiece = board[rookFrom];
+        board[rookFrom] = ".";
+        board[rookTo] = rookPiece;
+    }
+
+    var legal = !inCheck(side);
+
+    board[from] = moving;
+    board[to] = captured;
+    if (epCapturedSquare >= 0) board[epCapturedSquare] = epCapturedPiece;
+    if (rookFrom >= 0) {
+        board[rookFrom] = rookPiece;
+        board[rookTo] = ".";
+    }
+    return legal;
+}
+
+fun legalMoves(from, side) {
+    var legal = ",";
+    var encoded = pseudoMoves(from);
+    var candidates = encoded.split(";");
+    for (var i = 0; i < length(candidates); i = i + 1) {
+        if (candidates[i] != "") {
+            var data = candidates[i].split(",");
+            var target = Double.parseDouble(data[0]);
+            var flag = data[1];
+            if (wouldBeLegal(from, target, flag, side)) legal = legal + intText(target) + ",";
+        }
+    }
+    return legal;
+}
+
+fun legalFlag(from, to, side) {
+    var encoded = pseudoMoves(from);
+    var candidates = encoded.split(";");
+    for (var i = 0; i < length(candidates); i = i + 1) {
+        if (candidates[i] != "") {
+            var data = candidates[i].split(",");
+            if (Double.parseDouble(data[0]) == to) {
+                if (wouldBeLegal(from, to, data[1], side)) return data[1];
+            }
+        }
+    }
+    return "NONE";
+}
+
+fun hasAnyLegalMove(side) {
+    for (var from = 0; from < 64; from = from + 1) {
+        if (pieceSide(board[from]) == side) {
+            var moves = legalMoves(from, side);
+            if (moves != ",") return true;
+        }
+    }
+    return false;
+}
+
+fun updateCastleRights(from, to, moving, captured) {
+    if (moving == "K") { whiteKingSide = 0; whiteQueenSide = 0; }
+    if (moving == "k") { blackKingSide = 0; blackQueenSide = 0; }
+    if (from == 63 or to == 63 or (captured == "R" and to == 63)) whiteKingSide = 0;
+    if (from == 56 or to == 56 or (captured == "R" and to == 56)) whiteQueenSide = 0;
+    if (from == 7 or to == 7 or (captured == "r" and to == 7)) blackKingSide = 0;
+    if (from == 0 or to == 0 or (captured == "r" and to == 0)) blackQueenSide = 0;
+}
+
+fun applyMove(from, to, flag) {
+    var moving = board[from];
+    var captured = board[to];
+    var movingSide = sideToMove;
+    updateCastleRights(from, to, moving, captured);
+
+    board[from] = ".";
+    if (flag == "E") {
+        var captureSquare = to + 8;
+        if (movingSide == "b") captureSquare = to - 8;
+        captured = board[captureSquare];
+        board[captureSquare] = ".";
+    }
+    board[to] = moving;
+
+    if (flag == "CK") {
+        if (movingSide == "w") { board[63] = "."; board[61] = "R"; }
+        else { board[7] = "."; board[5] = "r"; }
+    }
+    if (flag == "CQ") {
+        if (movingSide == "w") { board[56] = "."; board[59] = "R"; }
+        else { board[0] = "."; board[3] = "r"; }
+    }
+
+    // Automatic queen promotion keeps the prototype's promotion UI simple.
+    if (moving == "P" and rowOf(to) == 0) board[to] = "Q";
+    if (moving == "p" and rowOf(to) == 7) board[to] = "q";
+
+    enPassantSquare = -1;
+    if (flag == "D") enPassantSquare = (from + to) / 2;
+    if (moving.upper() == "P" or captured != ".") halfmoveClock = 0;
+    else halfmoveClock = halfmoveClock + 1;
+
+    moveCount = moveCount + 1;
+    var notation = squareName(from) + "-" + squareName(to);
+    if (flag == "CK") notation = notation + " O-O";
+    if (flag == "CQ") notation = notation + " O-O-O";
+    if (moving.upper() == "P" and (rowOf(to) == 0 or rowOf(to) == 7)) notation = notation + "=Q";
+    if (captured != ".") notation = squareName(from) + "x" + squareName(to);
+    if (movingSide == "w") moveHistory = moveHistory + intText(fullmoveNumber) + ". " + notation + "  ";
+    else moveHistory = moveHistory + notation + "\n";
+
+    if (movingSide == "b") fullmoveNumber = fullmoveNumber + 1;
+    sideToMove = otherSide(sideToMove);
+    selectedSquare = -1;
+    legalTargets = ",";
+
+    var checked = inCheck(sideToMove);
+    var hasMove = hasAnyLegalMove(sideToMove);
+    if (!hasMove and checked) {
+        gameOver = true;
+        statusText = sideName(movingSide) + " wins by checkmate!";
+        moveHistory = moveHistory + "\nCHECKMATE — " + sideName(movingSide) + " wins.";
+    } else if (!hasMove) {
+        gameOver = true;
+        statusText = "Draw by stalemate.";
+        moveHistory = moveHistory + "\nSTALEMATE — draw.";
+    } else if (halfmoveClock >= 100) {
+        gameOver = true;
+        statusText = "Draw by the fifty-move rule.";
+    } else if (checked) {
+        statusText = sideName(sideToMove) + " to move — CHECK!";
+        if (movingSide == "b") moveHistory = moveHistory + "\n";
+        moveHistory = moveHistory + "+";
+    } else {
+        statusText = sideName(sideToMove) + " to move";
+    }
+}
+
+fun boardString() {
+    var result = "";
+    for (var i = 0; i < 64; i = i + 1) result = result + board[i];
+    return result;
+}
+
+fun refreshUI() {
+    ui.setPosition(boardString(), statusText, moveHistory,
+        selectedSquare, legalTargets, flipped);
+}
+
+fun handleSquare(square) {
+    if (gameOver) return;
+    if (selectedSquare < 0) {
+        if (pieceSide(board[square]) == sideToMove) {
+            selectedSquare = square;
+            legalTargets = legalMoves(square, sideToMove);
+            statusText = sideName(sideToMove) + " — " + squareName(square) + " selected; choose a highlighted square";
+        }
+        return;
+    }
+
+    if (square == selectedSquare) {
+        selectedSquare = -1;
+        legalTargets = ",";
+        statusText = sideName(sideToMove) + " to move";
+        return;
+    }
+
+    if (legalTargets.contains("," + intText(square) + ",")) {
+        var flag = legalFlag(selectedSquare, square, sideToMove);
+        if (flag != "NONE") applyMove(selectedSquare, square, flag);
+        return;
+    }
+
+    if (pieceSide(board[square]) == sideToMove) {
+        selectedSquare = square;
+        legalTargets = legalMoves(square, sideToMove);
+        statusText = sideName(sideToMove) + " — " + squareName(square) + " selected";
+    } else {
+        selectedSquare = -1;
+        legalTargets = ",";
+        statusText = sideName(sideToMove) + " to move";
+    }
+}
+
+fun processAction(action) {
+    if (action == "NEW") {
+        initialPosition();
+    } else if (action == "FLIP") {
+        flipped = !flipped;
+    } else if (action == "CLEAR") {
+        selectedSquare = -1;
+        legalTargets = ",";
+        statusText = sideName(sideToMove) + " to move";
+    } else if (action.contains("SQUARE:")) {
+        var parts = action.split(":");
+        handleSquare(Double.parseDouble(parts[1]));
+    }
+}
+
+initialPosition();
+print "YouMeKa Chess — local two-player chess";
+print "Click a piece, then a highlighted destination. Both sides use the same board.";
+refreshUI();
+
+while (ui.isOpen()) {
+    var action = ui.pollAction();
+    if (action != "") {
+        processAction(action);
+        refreshUI();
+    }
+    Thread.sleep(20);
+}
+
+ui.close();
+print "Chess game closed.";
