@@ -62,6 +62,7 @@ To create an expressive, extensible, and versatile programming language that bri
 
 ## How to use:
 ### Download [YMK-0.0.9rc1](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YMK-0.0.9rc1.jar)
+### Download [YouMeKa-IDE-1.0.0](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YouMeKa-IDE-1.0.0.jar)
 
 > execute
 > ``java -jar <name-of-ymk-executable> <source-file.ymk>``
