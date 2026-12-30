@@ -1,0 +1,556 @@
+// DUEL MASTERS — YouMeKa Arena
+// Unofficial fan-style prototype. All card names, descriptions, and designs are original.
+// Ruleset: classic two-player Duel Masters core loop with a simplified AI and abilities.
+
+var Zone = io.github.yumika.Zone;
+var Collections = java.util.Collections;
+var Thread = java.lang.Thread;
+var Integer = java.lang.Integer;
+var UIClass = io.github.yumika.DuelMastersUI;
+var ui = UIClass();
+
+// Civilization names follow the five-colour Duel Masters system.
+var LIGHT = "Light";
+var WATER = "Water";
+var DARKNESS = "Darkness";
+var FIRE = "Fire";
+var NATURE = "Nature";
+
+// Original prototype card pool: 10 designs x 4 copies = 40-card decks.
+// `breaks` is normally 1; a 7000-power creature below has Double Breaker.
+var CARD_DB = [
+    { name: "Dawnshield Squire", kind: "Creature", civ: LIGHT, cost: 2, power: 2000, breaks: 1, shieldTrigger: false, powerAttacker: false, enter: "", effect: "", text: "A patient sentinel of the first light." },
+    { name: "Tideglass Oracle", kind: "Creature", civ: WATER, cost: 3, power: 3000, breaks: 1, shieldTrigger: false, powerAttacker: false, enter: "draw1", effect: "", text: "When summoned, draw 1 card." },
+    { name: "Graveveil Acolyte", kind: "Creature", civ: DARKNESS, cost: 3, power: 4000, breaks: 1, shieldTrigger: false, powerAttacker: false, enter: "discard", effect: "", text: "When summoned, opponent discards 1 card." },
+    { name: "Ashfang Raider", kind: "Creature", civ: FIRE, cost: 2, power: 3000, breaks: 1, shieldTrigger: false, powerAttacker: true, enter: "", effect: "", text: "Power Attacker +2000 while attacking." },
+    { name: "Mossheart Guardian", kind: "Creature", civ: NATURE, cost: 4, power: 5000, breaks: 1, shieldTrigger: false, powerAttacker: false, enter: "", effect: "", text: "A sturdy defender of the wilds." },
+    { name: "Prismatic Shelter", kind: "Spell", civ: LIGHT, cost: 3, power: 0, breaks: 0, shieldTrigger: true, powerAttacker: false, enter: "", effect: "draw1", text: "Shield Trigger — Draw 1 card." },
+    { name: "Current of Insight", kind: "Spell", civ: WATER, cost: 2, power: 0, breaks: 0, shieldTrigger: true, powerAttacker: false, enter: "", effect: "draw2", text: "Shield Trigger — Draw 2 cards." },
+    { name: "Nightfall Decree", kind: "Spell", civ: DARKNESS, cost: 4, power: 0, breaks: 0, shieldTrigger: true, powerAttacker: false, enter: "", effect: "destroyWeakest", text: "Shield Trigger — Destroy the weakest enemy creature." },
+    { name: "Cinderstorm", kind: "Spell", civ: FIRE, cost: 3, power: 0, breaks: 0, shieldTrigger: false, powerAttacker: false, enter: "", effect: "burn3000", text: "Destroy an enemy creature with 3000 power or less." },
+    { name: "Worldroot Behemoth", kind: "Creature", civ: NATURE, cost: 6, power: 7000, breaks: 2, shieldTrigger: false, powerAttacker: false, enter: "", effect: "", text: "Double Breaker — Break 2 shields." }
+];
+
+var human = null;
+var cpu = null;
+var turnNumber = 1;
+var selectedHand = -1;
+var selectedCreature = -1;
+var selectedTarget = -1;
+var manaPlayedThisTurn = false;
+var gameOver = false;
+var winner = "";
+var logText = "";
+
+fun zone() {
+    return Zone();
+}
+
+fun makePlayer(name) {
+    return {
+        name: name,
+        deck: zone(),
+        hand: zone(),
+        shields: zone(),
+        mana: zone(),
+        manaTapped: zone(),
+        battle: zone(),
+        battleTapped: zone(),
+        fresh: zone(),
+        grave: zone()
+    };
+}
+
+fun cardOf(id) {
+    return CARD_DB[id];
+}
+
+fun say(message) {
+    logText = logText + message + "\n";
+}
+
+fun makeDeck(p) {
+    p["deck"].clear();
+    for (var id = 0; id < length(CARD_DB); id = id + 1) {
+        for (var copy = 0; copy < 4; copy = copy + 1) {
+            p["deck"].add(id);
+        }
+    }
+    Collections.shuffle(p["deck"]);
+}
+
+fun drawCards(p, count) {
+    for (var i = 0; i < count; i = i + 1) {
+        if (p["deck"].size() <= 0) {
+            gameOver = true;
+            if (p == human) winner = cpu["name"];
+            else winner = human["name"];
+            say(p["name"] + " ran out of cards. " + winner + " wins!");
+            return;
+        }
+        var id = p["deck"].takeAt(0);
+        p["hand"].add(id);
+    }
+}
+
+fun setupPlayer(p) {
+    makeDeck(p);
+    p["hand"].clear();
+    p["shields"].clear();
+    p["mana"].clear();
+    p["manaTapped"].clear();
+    p["battle"].clear();
+    p["battleTapped"].clear();
+    p["fresh"].clear();
+    p["grave"].clear();
+    for (var i = 0; i < 5; i = i + 1) {
+        p["shields"].add(p["deck"].takeAt(0));
+    }
+    drawCards(p, 5);
+}
+
+fun startTurn(p, skipDraw) {
+    for (var i = 0; i < p["manaTapped"].size(); i = i + 1) {
+        p["manaTapped"].putAt(i, false);
+    }
+    for (var i = 0; i < p["battleTapped"].size(); i = i + 1) {
+        p["battleTapped"].putAt(i, false);
+        p["fresh"].putAt(i, false);
+    }
+    if (!skipDraw) drawCards(p, 1);
+}
+
+fun canPay(p, card) {
+    if (p["mana"].size() < card["cost"]) return false;
+    var totalUntapped = 0;
+    var hasCivilization = false;
+    for (var i = 0; i < p["mana"].size(); i = i + 1) {
+        if (p["manaTapped"].get(i) == false) {
+            totalUntapped = totalUntapped + 1;
+            var manaCard = cardOf(p["mana"].get(i));
+            if (manaCard["civ"] == card["civ"]) hasCivilization = true;
+        }
+    }
+    return totalUntapped >= card["cost"] and hasCivilization;
+}
+
+fun payMana(p, card) {
+    if (!canPay(p, card)) return false;
+    var picked = zone();
+
+    // First tap one mana card of the spell/creature's civilization.
+    for (var i = 0; i < p["mana"].size(); i = i + 1) {
+        if (picked.size() == 0 and p["manaTapped"].get(i) == false) {
+            var manaCard = cardOf(p["mana"].get(i));
+            if (manaCard["civ"] == card["civ"]) picked.add(i);
+        }
+    }
+
+    // Then tap other untapped mana cards until the total cost is paid.
+    for (var i = 0; i < p["mana"].size(); i = i + 1) {
+        if (picked.size() < card["cost"] and p["manaTapped"].get(i) == false and !picked.contains(i)) {
+            picked.add(i);
+        }
+    }
+
+    if (picked.size() < card["cost"]) return false;
+    for (var i = 0; i < picked.size(); i = i + 1) {
+        p["manaTapped"].putAt(picked.get(i), true);
+    }
+    return true;
+}
+
+fun manaCardText(p) {
+    var text = "";
+    for (var i = 0; i < p["mana"].size(); i = i + 1) {
+        var c = cardOf(p["mana"].get(i));
+        var tap = "Ready";
+        if (p["manaTapped"].get(i) == true) tap = "Tapped";
+        text = text + c["civ"] + " " + tap + "\n";
+    }
+    return text;
+}
+
+fun cardText(id) {
+    var c = cardOf(id);
+    var extra = "";
+    if (c["kind"] == "Creature") extra = " | " + c["power"] + " power";
+    if (c["breaks"] > 1) extra = extra + " | Double Breaker";
+    if (c["shieldTrigger"]) extra = extra + " | Shield Trigger";
+    return c["name"] + " | " + c["civ"] + " | " + c["kind"] + " | Cost " + c["cost"] + extra + " | " + c["text"];
+}
+
+fun handText(p) {
+    var text = "";
+    for (var i = 0; i < p["hand"].size(); i = i + 1) {
+        text = text + i + ": " + cardText(p["hand"].get(i)) + "\n";
+    }
+    return text;
+}
+
+fun battleText(p) {
+    var text = "";
+    for (var i = 0; i < p["battle"].size(); i = i + 1) {
+        var id = p["battle"].get(i);
+        var c = cardOf(id);
+        var state = "READY";
+        if (p["battleTapped"].get(i) == true) state = "TAPPED";
+        if (p["fresh"].get(i) == true) state = "NEW — summoning sickness";
+        text = text + i + ": " + c["name"] + " | " + c["power"] + " power | " + state + "\n";
+    }
+    return text;
+}
+
+fun statsText() {
+    var text = "YOUR SHIELDS: " + human["shields"].size();
+    text = text + "\nYOUR HAND: " + human["hand"].size() + "   DECK: " + human["deck"].size();
+    text = text + "\nYOUR MANA: " + human["mana"].size() + " (" + untappedMana(human) + " ready)";
+    text = text + "\n" + manaCardText(human);
+    text = text + "YOUR GRAVEYARD: " + human["grave"].size();
+    text = text + "\n\nCPU SHIELDS: " + cpu["shields"].size();
+    text = text + "\nCPU HAND: " + cpu["hand"].size() + "   DECK: " + cpu["deck"].size();
+    text = text + "\nCPU MANA: " + cpu["mana"].size() + " (" + untappedMana(cpu) + " ready)";
+    text = text + "\n" + manaCardText(cpu);
+    text = text + "CPU GRAVEYARD: " + cpu["grave"].size();
+    text = text + "\n\nTurn: " + turnNumber;
+    return text;
+}
+
+fun untappedMana(p) {
+    var n = 0;
+    for (var i = 0; i < p["manaTapped"].size(); i = i + 1) {
+        if (p["manaTapped"].get(i) == false) n = n + 1;
+    }
+    return n;
+}
+
+fun refreshUI() {
+    var status = "DUEL MASTERS — YMK ARENA | Turn " + turnNumber + " | " + human["name"] + "'s turn";
+    if (gameOver) status = "DUEL OVER — " + winner + " WINS! | Click New duel to restart";
+    if (manaPlayedThisTurn) status = status + " | Mana charge used";
+    if (selectedHand >= 0 and selectedHand < human["hand"].size()) {
+        status = status + " | Selected hand card: " + cardOf(human["hand"].get(selectedHand))["name"];
+    }
+    if (selectedCreature >= 0 and selectedCreature < human["battle"].size()) {
+        status = status + " | Selected creature #" + selectedCreature;
+    }
+    if (selectedTarget >= 0 and selectedTarget < cpu["battle"].size()) {
+        status = status + " | Target #" + selectedTarget;
+    }
+    ui.setState(status, statsText(), battleText(cpu), battleText(human), handText(human), logText);
+}
+
+fun applySpell(id, owner, opponent) {
+    var c = cardOf(id);
+    if (c["effect"] == "draw1") {
+        drawCards(owner, 1);
+        say(owner["name"] + " resolves " + c["name"] + ": draw 1.");
+    } else if (c["effect"] == "draw2") {
+        drawCards(owner, 2);
+        say(owner["name"] + " resolves " + c["name"] + ": draw 2.");
+    } else if (c["effect"] == "destroyWeakest") {
+        destroyWeakest(opponent, owner, 999999);
+        say(owner["name"] + " resolves " + c["name"] + ".");
+    } else if (c["effect"] == "burn3000") {
+        destroyWeakest(opponent, owner, 3000);
+        say(owner["name"] + " casts " + c["name"] + ".");
+    }
+}
+
+fun destroyWeakest(target, source, maxPower) {
+    var weakest = -1;
+    var weakestPower = 999999999;
+    for (var i = 0; i < target["battle"].size(); i = i + 1) {
+        var c = cardOf(target["battle"].get(i));
+        if (c["power"] <= maxPower and c["power"] < weakestPower) {
+            weakest = i;
+            weakestPower = c["power"];
+        }
+    }
+    if (weakest >= 0) {
+        var id = target["battle"].takeAt(weakest);
+        target["battleTapped"].takeAt(weakest);
+        target["fresh"].takeAt(weakest);
+        target["grave"].add(id);
+        say(source["name"] + " destroys " + cardOf(id)["name"] + ".");
+    } else {
+        say("No valid creature was available for the effect.");
+    }
+}
+
+fun playCardAt(p, opponent, handIndex, freeCast) {
+    if (handIndex < 0 or handIndex >= p["hand"].size()) return false;
+    var id = p["hand"].get(handIndex);
+    var c = cardOf(id);
+    if (!freeCast and !payMana(p, c)) return false;
+
+    p["hand"].takeAt(handIndex);
+    if (c["kind"] == "Creature") {
+        p["battle"].add(id);
+        p["battleTapped"].add(false);
+        p["fresh"].add(true);
+        say(p["name"] + " summons " + c["name"] + " (" + c["power"] + ").");
+        if (c["enter"] == "draw1") drawCards(p, 1);
+        if (c["enter"] == "discard" and opponent["hand"].size() > 0) {
+            var discarded = opponent["hand"].takeAt(0);
+            opponent["grave"].add(discarded);
+            say(opponent["name"] + " discards " + cardOf(discarded)["name"] + ".");
+        }
+    } else {
+        applySpell(id, p, opponent);
+        p["grave"].add(id);
+    }
+    return true;
+}
+
+fun triggerIfNeeded(id, owner, opponent) {
+    var c = cardOf(id);
+    if (c["kind"] == "Spell" and c["shieldTrigger"]) {
+        applySpell(id, owner, opponent);
+        owner["grave"].add(id);
+        say("Shield Trigger! " + c["name"] + " resolves for free.");
+        return true;
+    }
+    return false;
+}
+
+fun breakShields(defender, attacker, amount) {
+    var broken = 0;
+    while (broken < amount and defender["shields"].size() > 0 and !gameOver) {
+        var shieldId = defender["shields"].takeAt(0);
+        var shieldCard = cardOf(shieldId);
+        defender["hand"].add(shieldId);
+        say(attacker["name"] + " breaks a shield: " + shieldCard["name"] + ".");
+        // The broken shield enters hand first. A Shield Trigger may be cast immediately.
+        if (shieldCard["kind"] == "Spell" and shieldCard["shieldTrigger"]) {
+            defender["hand"].takeAt(defender["hand"].size() - 1);
+            triggerIfNeeded(shieldId, defender, attacker);
+        }
+        broken = broken + 1;
+    }
+}
+
+fun attackPlayer(p, opponent, creatureIndex) {
+    if (creatureIndex < 0 or creatureIndex >= p["battle"].size()) return false;
+    if (p["battleTapped"].get(creatureIndex) == true or p["fresh"].get(creatureIndex) == true) return false;
+    var id = p["battle"].get(creatureIndex);
+    var c = cardOf(id);
+    p["battleTapped"].putAt(creatureIndex, true);
+    if (opponent["shields"].size() == 0) {
+        winner = p["name"];
+        gameOver = true;
+        say(c["name"] + " attacks directly. " + winner + " wins!");
+        return true;
+    }
+    var breaks = c["breaks"];
+    say(p["name"] + " attacks the opponent with " + c["name"] + ".");
+    breakShields(opponent, p, breaks);
+    return true;
+}
+
+fun attackCreature(p, opponent, creatureIndex, targetIndex) {
+    if (creatureIndex < 0 or creatureIndex >= p["battle"].size()) return false;
+    if (targetIndex < 0 or targetIndex >= opponent["battle"].size()) return false;
+    if (p["battleTapped"].get(creatureIndex) == true or p["fresh"].get(creatureIndex) == true) return false;
+    if (opponent["battleTapped"].get(targetIndex) == false) return false;
+
+    var attackerId = p["battle"].get(creatureIndex);
+    var defenderId = opponent["battle"].get(targetIndex);
+    var attacker = cardOf(attackerId);
+    var defender = cardOf(defenderId);
+    var attackPower = attacker["power"];
+    if (attacker["powerAttacker"]) attackPower = attackPower + 2000;
+    p["battleTapped"].putAt(creatureIndex, true);
+    say(attacker["name"] + " attacks tapped " + defender["name"] + ".");
+
+    if (attackPower >= defender["power"]) {
+        destroyWeakestAt(opponent, targetIndex, p);
+    }
+    if (attackPower <= defender["power"]) {
+        destroyWeakestAt(p, creatureIndex, opponent);
+    }
+    return true;
+}
+
+fun destroyWeakestAt(p, index, source) {
+    var id = p["battle"].takeAt(index);
+    p["battleTapped"].takeAt(index);
+    p["fresh"].takeAt(index);
+    p["grave"].add(id);
+    say(source["name"] + " destroys " + cardOf(id)["name"] + " in battle.");
+}
+
+fun chargeMana(p, handIndex) {
+    if (manaPlayedThisTurn) {
+        say("You have already charged mana this turn.");
+        return false;
+    }
+    if (handIndex < 0 or handIndex >= p["hand"].size()) return false;
+    var id = p["hand"].takeAt(handIndex);
+    p["mana"].add(id);
+    p["manaTapped"].add(false);
+    manaPlayedThisTurn = true;
+    say(p["name"] + " charges " + cardOf(id)["name"] + " to the mana zone.");
+    return true;
+}
+
+fun beginDuel() {
+    human = makePlayer("You");
+    cpu = makePlayer("CPU Duelist");
+    setupPlayer(human);
+    setupPlayer(cpu);
+    turnNumber = 1;
+    selectedHand = -1;
+    selectedCreature = -1;
+    selectedTarget = -1;
+    manaPlayedThisTurn = false;
+    gameOver = false;
+    winner = "";
+    logText = "";
+    say("A new duel begins. Both players set 5 shields and draw 5 cards.");
+    say("You go first. The first player skips the opening-turn draw.");
+    startTurn(human, true);
+}
+
+fun bestCpuHandCard() {
+    var best = -1;
+    var bestScore = -1;
+    for (var i = 0; i < cpu["hand"].size(); i = i + 1) {
+        var c = cardOf(cpu["hand"].get(i));
+        if (canPay(cpu, c)) {
+            var score = c["cost"];
+            if (c["kind"] == "Creature") score = score + c["power"] / 1000;
+            if (c["effect"] == "destroyWeakest" and human["battle"].size() > 0) score = score + 10;
+            if (c["effect"] == "draw2") score = score + 5;
+            if (score > bestScore) {
+                bestScore = score;
+                best = i;
+            }
+        }
+    }
+    return best;
+}
+
+fun cpuTurn() {
+    say("CPU Duelist begins turn " + turnNumber + ".");
+    startTurn(cpu, false);
+    if (gameOver) return;
+
+    // CPU charges its first card as mana, then plays the strongest affordable card.
+    if (cpu["hand"].size() > 0) chargeCpuMana();
+    var plays = 0;
+    var keepPlaying = true;
+    while (plays < 3 and keepPlaying) {
+        var choice = bestCpuHandCard();
+        if (choice < 0) keepPlaying = false;
+        else if (playCardAt(cpu, human, choice, false)) plays = plays + 1;
+        else keepPlaying = false;
+    }
+
+    // Attack tapped opposing creatures first; otherwise attack shields/player.
+    var i = 0;
+    while (i < cpu["battle"].size() and !gameOver) {
+        if (cpu["battleTapped"].get(i) == false and cpu["fresh"].get(i) == false) {
+            var target = firstTappedCreature(human);
+            if (target >= 0) attackCreature(cpu, human, i, target);
+            else attackPlayer(cpu, human, i);
+        }
+        i = i + 1;
+    }
+}
+
+fun chargeCpuMana() {
+    // Prefer a civilization that the CPU has not charged yet.
+    var chosen = 0;
+    if (cpu["hand"].size() > 1) {
+        for (var i = 0; i < cpu["hand"].size(); i = i + 1) {
+            var candidate = cardOf(cpu["hand"].get(i));
+            if (candidate["kind"] == "Creature" and candidate["cost"] >= 3) chosen = i;
+        }
+    }
+    var id = cpu["hand"].takeAt(chosen);
+    cpu["mana"].add(id);
+    cpu["manaTapped"].add(false);
+    say("CPU charges a card to mana.");
+}
+
+fun firstTappedCreature(p) {
+    for (var i = 0; i < p["battle"].size(); i = i + 1) {
+        if (p["battleTapped"].get(i) == true) return i;
+    }
+    return -1;
+}
+
+fun endHumanTurn() {
+    if (gameOver) return;
+    say("You end your turn.");
+    turnNumber = turnNumber + 1;
+    cpuTurn();
+    if (gameOver) return;
+    turnNumber = turnNumber + 1;
+    startTurn(human, false);
+    manaPlayedThisTurn = false;
+    selectedHand = -1;
+    selectedCreature = -1;
+    selectedTarget = -1;
+    if (!gameOver) say("Your turn begins. Untap your cards and draw 1.");
+}
+
+fun processAction(action) {
+    var parts = action.split(":");
+    var command = parts[0];
+    if (gameOver and command != "RESTART") return;
+    if (command == "HAND") {
+        selectedHand = Integer.parseInt(parts[1]);
+        selectedCreature = -1;
+        say("Selected " + cardOf(human["hand"].get(selectedHand))["name"] + ".");
+    } else if (command == "OWN") {
+        selectedCreature = Integer.parseInt(parts[1]);
+        selectedHand = -1;
+    } else if (command == "ENEMY") {
+        selectedTarget = Integer.parseInt(parts[1]);
+    } else if (command == "MANA") {
+        if (selectedHand >= 0) {
+            chargeMana(human, selectedHand);
+            selectedHand = -1;
+        } else say("Select a card in your hand first.");
+    } else if (command == "PLAY") {
+        if (selectedHand >= 0) {
+            var success = playCardAt(human, cpu, selectedHand, false);
+            if (!success) say("Cannot play that card: check mana, civilization, or selected card.");
+            selectedHand = -1;
+        } else say("Select a card in your hand first.");
+    } else if (command == "ATTACK_PLAYER") {
+        if (selectedCreature >= 0) {
+            if (!attackPlayer(human, cpu, selectedCreature)) say("That creature cannot attack now.");
+            selectedCreature = -1;
+        } else say("Select one of your creatures first.");
+    } else if (command == "ATTACK_CREATURE") {
+        if (selectedCreature >= 0 and selectedTarget >= 0) {
+            if (!attackCreature(human, cpu, selectedCreature, selectedTarget)) say("Choose a ready attacker and a tapped enemy creature.");
+            selectedCreature = -1;
+            selectedTarget = -1;
+        } else say("Select your attacker and a tapped enemy creature.");
+    } else if (command == "END") {
+        endHumanTurn();
+    } else if (command == "RESTART") {
+        beginDuel();
+    }
+}
+
+beginDuel();
+refreshUI();
+print "Duel Masters — YouMeKa Arena (unofficial prototype)";
+print "40-card decks | 5 shields | mana | creatures | spells | Shield Triggers";
+
+while (ui.isOpen()) {
+    var action = ui.pollAction();
+    if (action != "") {
+        processAction(action);
+        refreshUI();
+    }
+    Thread.sleep(25);
+}
+
+ui.close();
+print "Duel closed.";
