@@ -6,7 +6,6 @@
         <element id="file-copy" path="$PROJECT_DIR$/META-INF/MANIFEST.MF" />
       </element>
       <element id="module-output" name="YouMeKaLang" />
-      <element id="library" level="application" name="lwjgl-release-3.3" />
     </root>
   </artifact>
 </component>
