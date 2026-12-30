@@ -66,6 +66,7 @@ public class Interpreter implements
     globals.define("org", new JavaPackage("org"));
     globals.define("lwjgl", new JavaPackage("org.lwjgl"));
     // Project-local extension namespace for compiled helpers called from YMK.
+    globals.define("io", new JavaPackage("io"));
     globals.define("fractal", new JavaPackage("io.github.yumika.fractal"));
     globals.define("Math", new YmkMath(this));
   }

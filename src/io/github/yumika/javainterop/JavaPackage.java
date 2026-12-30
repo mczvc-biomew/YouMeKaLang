@@ -15,17 +15,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * A lazily resolved Java package. In addition to the normal JVM classloaders,
- * this class supports external JARs configured with -Dymk.classpath=...
- *
- * The property accepts one or more path-separated entries. Each entry may be
- * a JAR file or a directory. Directories are added as class roots and all JAR
- * files below them (up to five levels deep) are added to one shared loader.
+ * Java package lookup with external dependency support through -Dymk.classpath.
+ * Entries may be JAR files or directories containing loose classes and nested JARs.
  */
 public class JavaPackage {
-  private static final String CLASSPATH_PROPERTY = "ymk.classpath";
-  private static volatile ClassLoader externalClassLoader;
-  private static volatile String externalClassPathSnapshot;
+  private static final String PROPERTY = "ymk.classpath";
+  private static volatile String lastPath = "";
+  private static volatile ClassLoader externalLoader;
+  private static final Object LOCK = new Object();
 
   private final String packageName;
   private final Map<String, Object> cache = new HashMap<>();
@@ -36,38 +33,29 @@ public class JavaPackage {
 
   public Object get(String name) {
     if (cache.containsKey(name)) return cache.get(name);
-
     String fullName = packageName + "." + name;
     try {
-      Class<?> cls = loadClass(fullName);
-      JavaClassWrapper wrapper = new JavaClassWrapper(cls);
+      Class<?> type = loadClass(fullName);
+      JavaClassWrapper wrapper = new JavaClassWrapper(type);
       cache.put(name, wrapper);
       return wrapper;
     } catch (ClassNotFoundException e) {
-      // It may still be a subpackage. If it is ultimately invoked as a method,
-      // the interpreter will show its usual unresolved-package diagnostic.
       JavaPackage subpackage = new JavaPackage(fullName);
       cache.put(name, subpackage);
       return subpackage;
     } catch (LinkageError e) {
-      throw new IllegalStateException(
-          "Could not link Java class '" + fullName + "'. Check that all required JARs "
-              + "and matching LWJGL native dependencies are available. Configured -D"
-              + CLASSPATH_PROPERTY + "=" + System.getProperty(CLASSPATH_PROPERTY, "<not set>"), e);
+      throw new IllegalStateException("Could not link Java class '" + fullName
+          + "'. Check -D" + PROPERTY + " and its dependent JARs.", e);
     }
   }
 
   private static Class<?> loadClass(String className) throws ClassNotFoundException {
     LinkedHashSet<ClassLoader> loaders = new LinkedHashSet<>();
-
-    // Load the user-configured external JARs first. This is the important path
-    // for `java -Dymk.classpath=/path/to/lwjgl-jars/ -jar YMK.jar ...`.
-    ClassLoader external = getExternalClassLoader();
-    if (external != null) loaders.add(external);
-
+    ClassLoader external = externalLoader();
     ClassLoader context = Thread.currentThread().getContextClassLoader();
     ClassLoader own = JavaPackage.class.getClassLoader();
     ClassLoader system = ClassLoader.getSystemClassLoader();
+    if (external != null) loaders.add(external);
     if (context != null) loaders.add(context);
     if (own != null) loaders.add(own);
     if (system != null) loaders.add(system);
@@ -81,7 +69,6 @@ public class JavaPackage {
         else failure.addSuppressed(e);
       }
     }
-
     try {
       return Class.forName(className, false, null);
     } catch (ClassNotFoundException e) {
@@ -90,88 +77,67 @@ public class JavaPackage {
     }
   }
 
-  /**
-   * Builds/rebuilds the external loader when the property value changes.
-   * Classloaders are cached so classes share one consistent LWJGL type space.
-   */
-  private static ClassLoader getExternalClassLoader() {
-    String configured = System.getProperty(CLASSPATH_PROPERTY, "").trim();
+  private static ClassLoader externalLoader() {
+    String configured = System.getProperty(PROPERTY, "").trim();
     if (configured.isEmpty()) return null;
+    ClassLoader current = externalLoader;
+    if (current != null && configured.equals(lastPath)) return current;
 
-    ClassLoader current = externalClassLoader;
-    if (current != null && configured.equals(externalClassPathSnapshot)) return current;
-
-    synchronized (JavaPackage.class) {
-      current = externalClassLoader;
-      if (current != null && configured.equals(externalClassPathSnapshot)) return current;
-
-      List<URL> urls = new ArrayList<>();
+    synchronized (LOCK) {
+      current = externalLoader;
+      if (current != null && configured.equals(lastPath)) return current;
       LinkedHashSet<Path> entries = new LinkedHashSet<>();
-      String[] configuredEntries = configured.split(java.util.regex.Pattern.quote(File.pathSeparator));
-
-      for (String rawEntry : configuredEntries) {
-        if (rawEntry == null || rawEntry.isBlank()) continue;
-        String normalized = rawEntry.trim();
-        // Accept a classpath wildcard-style directory entry as well.
-        if (normalized.endsWith(File.separator + "*")) {
-          normalized = normalized.substring(0, normalized.length() - 2);
-        }
-        Path path = Path.of(normalized).toAbsolutePath().normalize();
+      String[] roots = configured.split(java.util.regex.Pattern.quote(File.pathSeparator));
+      for (String root : roots) {
+        if (root == null || root.isBlank()) continue;
+        String value = root.trim();
+        if (value.endsWith(File.separator + "*")) value = value.substring(0, value.length() - 2);
+        Path path = Path.of(value).toAbsolutePath().normalize();
         if (!Files.exists(path)) {
-          System.err.println("[YouMeKa JavaInterop] classpath entry does not exist: " + path);
+          System.err.println("[YouMeKa JavaInterop] missing classpath entry: " + path);
           continue;
         }
-
         if (Files.isDirectory(path)) {
-          entries.add(path); // Also allows loose .class files in this folder.
-          try (var stream = Files.walk(path, 5)) {
-            stream.filter(Files::isRegularFile)
+          entries.add(path);
+          try (var walk = Files.walk(path, 6)) {
+            walk.filter(Files::isRegularFile)
                 .filter(file -> file.getFileName().toString().toLowerCase().endsWith(".jar"))
                 .sorted(Comparator.comparing(Path::toString))
                 .forEach(entries::add);
           } catch (IOException e) {
-            throw new IllegalStateException("Cannot scan -D" + CLASSPATH_PROPERTY + " directory " + path, e);
+            throw new IllegalStateException("Cannot scan -D" + PROPERTY + " directory " + path, e);
           }
         } else if (path.toString().toLowerCase().endsWith(".jar")) {
           entries.add(path);
-        } else {
-          System.err.println("[YouMeKa JavaInterop] ignoring non-JAR classpath entry: " + path);
         }
       }
 
+      List<URL> urls = new ArrayList<>();
       for (Path entry : entries) {
         try {
           urls.add(entry.toUri().toURL());
         } catch (MalformedURLException e) {
-          throw new IllegalStateException("Invalid Java classpath entry: " + entry, e);
+          throw new IllegalStateException("Invalid external classpath entry: " + entry, e);
         }
       }
-
       if (urls.isEmpty()) {
-        System.err.println("[YouMeKa JavaInterop] -D" + CLASSPATH_PROPERTY
-            + " was set but no JARs or class directories were found: " + configured);
-        externalClassPathSnapshot = configured;
-        externalClassLoader = null;
-        return null;
+        throw new IllegalArgumentException("No classes or JARs found in -D" + PROPERTY + "=" + configured);
       }
 
       ClassLoader parent = Thread.currentThread().getContextClassLoader();
       if (parent == null) parent = JavaPackage.class.getClassLoader();
       URLClassLoader loader = new URLClassLoader(urls.toArray(URL[]::new), parent);
-      externalClassPathSnapshot = configured;
-      externalClassLoader = loader;
+      externalLoader = loader;
+      lastPath = configured;
+      Thread.currentThread().setContextClassLoader(loader);
       System.err.println("[YouMeKa JavaInterop] loaded " + urls.size()
-          + " external classpath entries from -D" + CLASSPATH_PROPERTY + "=" + configured);
+          + " external classpath entries from -D" + PROPERTY + "=" + configured);
       return loader;
     }
   }
 
-  public String getPackageName() {
-    return packageName;
-  }
+  public String getPackageName() { return packageName; }
 
   @Override
-  public String toString() {
-    return "<JavaPackage " + packageName + ">";
-  }
+  public String toString() { return "<JavaPackage " + packageName + ">"; }
 }
