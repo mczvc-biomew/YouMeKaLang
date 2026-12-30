@@ -10,6 +10,32 @@
     <orderEntry type="sourceFolder" forTests="false" />
     <orderEntry type="library" name="junit.jupiter" level="application" />
     <orderEntry type="library" name="mockito.junit.jupiter" level="application" />
-    <orderEntry type="library" name="lwjgl-release-3.3" level="application" />
+    <orderEntry type="module-library">
+      <library>
+        <CLASSES>
+          <root url="jar:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom/lwjgl-glfw.jar!/" />
+        </CLASSES>
+        <JAVADOC />
+        <SOURCES />
+      </library>
+    </orderEntry>
+    <orderEntry type="module-library">
+      <library>
+        <CLASSES>
+          <root url="jar:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom/lwjgl-opengl.jar!/" />
+        </CLASSES>
+        <JAVADOC />
+        <SOURCES />
+      </library>
+    </orderEntry>
+    <orderEntry type="module-library">
+      <library>
+        <CLASSES>
+          <root url="jar:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom/lwjgl.jar!/" />
+        </CLASSES>
+        <JAVADOC />
+        <SOURCES />
+      </library>
+    </orderEntry>
   </component>
 </module>
