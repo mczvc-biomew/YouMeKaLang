@@ -1,0 +1,32 @@
+// YouMeKa GlowLines — animated luminous line art.
+// Patterns: 0 woven, 1 spirograph, 2 Lissajous, 3 double weave.
+// Controls: Space pause, Left/Right pattern, Up/Down speed,
+// Shift+= or numpad + adds lines, - removes lines, C palette, H help, Esc/Q quit.
+
+var GlowLines = io.github.yumika.graphics.GlowLines;
+var Thread = java.lang.Thread;
+
+print "YouMeKa GlowLines";
+print "Creating luminous woven line patterns...";
+
+var glow = GlowLines(1280, 800, "YouMeKa GlowLines — Woven Geometry");
+glow.setPattern(4);       // Triple Weave
+glow.setLineCount(160);  // 3 interlaced line families
+glow.setTwist(17);
+glow.setGlow(1.45);
+glow.setSpeed(0.38);
+glow.setColor(1.0, 0.84, 0.25);
+glow.setAutoHue(false);
+glow.setShowHelp(true);
+
+print "GlowLines is running.";
+print "Use the keyboard shortcuts shown in the window.";
+
+// Swing's animation timer renders independently; YMK remains alive while
+// the window is open. All pattern settings remain configurable from YMK.
+while (glow.isOpen()) {
+    Thread.sleep(40);
+}
+
+glow.close();
+print "GlowLines closed.";
