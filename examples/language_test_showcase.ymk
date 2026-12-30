@@ -1,0 +1,277 @@
+// ============================================================================
+// YouMeKa Lang — Language Test Showcase
+//
+// A runnable tour of the syntax and runtime. Each check prints PASS or FAIL.
+// Run from the project root:
+//   java -jar YMK-0.0.9rc1.jar examples/language_test_showcase.ymk
+// Or compile the source with Java 17 and run io.github.yumika.YouMeKa.
+// ============================================================================
+
+print "============================================================";
+print "                 YouMeKa Lang Showcase";
+print "============================================================";
+
+var passed = 0;
+var failed = 0;
+
+fun expect(name, condition) {
+  if (condition) {
+    passed += 1;
+    print("[PASS] " + name);
+  } else {
+    failed += 1;
+    print("[FAIL] " + name);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Values, operators, type inspection, and strings
+// ---------------------------------------------------------------------------
+var whole = 42;
+var ratio = 7 / 2;
+var isReady = true;
+var nothing = null;
+var missing = undefined;
+var message = `Hello, ${"YouMeKa"}!`;
+
+expect("number values and arithmetic", whole + 8 == 50 and ratio == 3.5);
+expect("boolean and null values", isReady and nothing == null);
+expect("undefined value", missing == undefined);
+expect("typeof reports runtime types", typeof(whole) == "Number" and typeof(message) == "String");
+expect("string interpolation", message == "Hello, YouMeKa!");
+expect("string helpers", "youmeka".upper() == "YOUMEKA" and "  lang  ".trim() == "lang");
+var words = "one,two,three".split(",");
+expect("string splitting and length", length(words) == 3 and words[1] == "two");
+expect("string repetition", "ha" * 3 == "hahaha");
+expect("logical operators", true and !false and (false or true));
+
+// Prefix/postfix increments and compound assignment.
+var counter = 2;
+var oldCounter = counter++;
+++counter;
+counter += 4;
+counter -= 1;
+expect("increment and compound assignment", oldCounter == 2 and counter == 7);
+
+// Null coalescing and optional property access.
+var absent = null;
+var safeName = absent?.name ?? "anonymous";
+expect("optional access and null coalescing", safeName == "anonymous");
+
+// ---------------------------------------------------------------------------
+// 2. Lists, object literals, indexing, spread, destructuring, and types
+// ---------------------------------------------------------------------------
+var scores = [10, 20, 30];
+expect("built-in type predicates", isNumber(whole) and isString(message) and isBoolean(isReady) and isArray(scores));
+scores[1] = 25;
+var scoreCount = length(scores);
+var extendedScores = [...scores, 40, 50];
+var doubledScores = [score * 2 for (score in scores)];
+var highScores = [score for (score in scores) if score >= 25];
+
+expect("list indexing and mutation", scores[1] == 25 and scoreCount == 3);
+expect("list spread", length(extendedScores) == 5 and extendedScores[3] == 40);
+expect("list comprehensions", doubledScores[0] == 20 and length(highScores) == 2);
+expect("membership operator", 25 in scores and !(99 in scores));
+
+var person = {
+  name: "Ada",
+  role: "Engineer"
+};
+var personDetails = { ...person, active: true };
+var { name, role, rank = "Senior" } = personDetails;
+
+expect("object properties and object spread", personDetails.name == "Ada" and personDetails.active == true);
+expect("object destructuring with defaults", name == "Ada" and role == "Engineer" and rank == "Senior");
+expect("object membership", "name" in personDetails and !("missing" in personDetails));
+
+type Point = { x: 0, y: 0 };
+var origin: Point = { x: 0, y: 0 };
+var destination: Point = { x: 12, y: 8 };
+expect("user-defined structural type", origin.x == 0 and destination.y == 8);
+
+var numberBuffer = new number[4];
+numberBuffer[2] = 99;
+expect("typed array allocation", length(numberBuffer) == 4 and numberBuffer[2] == 99);
+
+// ---------------------------------------------------------------------------
+// 3. Functions, annotations, lambdas, variadic arguments, and pipelines
+// ---------------------------------------------------------------------------
+fun add(a: number, b: number): number {
+  return a + b;
+}
+
+fun countArguments(first, *rest) {
+  return length(rest) + 1;
+}
+
+fun collectOptions(**options) {
+  return options;
+}
+
+fun identityDecorator(fn) {
+  return fn;
+}
+
+@identityDecorator
+fun decoratedDouble(value) {
+  return value * 2;
+}
+
+var factor = 5;
+var scale = |value| value * factor;
+var anonymousAdd = fun(left, right) {
+  return left + right;
+};
+fun triple(value) {
+  return value * 3;
+}
+var pipelineValue = 4 |> triple;
+var settings = collectOptions(mode: "fast", retries: 3);
+
+expect("typed function and return annotation", add(4, 6) == 10);
+expect("lambda captures surrounding scope", scale(6) == 30);
+expect("anonymous function expression", anonymousAdd(3, 9) == 12);
+expect("variadic positional arguments", countArguments("first", 2, 3, 4) == 4);
+expect("variadic keyword arguments", settings.mode == "fast" and settings.retries == 3);
+expect("function decorator", decoratedDouble(11) == 22);
+expect("pipeline operator", pipelineValue == 12);
+expect("function type inspection", isFunction(add) and typeof(scale) == "Function");
+
+// ---------------------------------------------------------------------------
+// 4. Branching, case expressions/statements, match patterns, and loops
+// ---------------------------------------------------------------------------
+var grade = case(87) {
+  when 100 => "perfect";
+  when 87 => "great";
+  else => "keep going";
+};
+expect("case expression", grade == "great");
+
+var caseMessage = "";
+case (2) {
+  when 1 => caseMessage = "one";
+  when 2 => caseMessage = "two";
+  else => caseMessage = "other";
+}
+expect("case statement", caseMessage == "two");
+
+var matched = match ["Ada", 36] {
+  when ["Ada", age] => "Ada is " + age;
+  else => "unknown person";
+};
+expect("match expression with array binding", matched == "Ada is 36.0");
+
+var objectMatch = match personDetails {
+  when { name: "Ada", active: true } => "verified";
+  else => "unverified";
+};
+expect("match expression with object pattern", objectMatch == "verified");
+
+var loopTotal = 0;
+for (var i = 1; i <= 5; i++) {
+  loopTotal += i;
+}
+var countdown = 3;
+while (countdown > 0) {
+  countdown--;
+}
+expect("classic for loop", loopTotal == 15);
+expect("while loop and postfix decrement", countdown == 0);
+
+// ---------------------------------------------------------------------------
+// 5. Objects, getters/setters, classes, inheritance, and interfaces
+// ---------------------------------------------------------------------------
+var wallet = {
+  balance: 10,
+  get doubled() {
+    return this.balance * 2;
+  },
+  set amount(value) {
+    this.balance = value;
+  }
+};
+wallet.amount = 18;
+expect("object getter and setter", wallet.doubled == 36 and wallet.balance == 18);
+
+interface Describable {
+  describe();
+}
+
+class Creature {
+  init(name) {
+    this.name = name;
+  }
+  speak() {
+    return "sound from " + this.name;
+  }
+}
+
+class Dog < Creature > Describable {
+  speak() {
+    return super.speak() + " — woof";
+  }
+  describe() {
+    return "Dog: " + this.name;
+  }
+}
+
+var dog = Dog("Pixel");
+expect("class constructor and this", dog.name == "Pixel");
+expect("class inheritance and super", dog.speak() == "sound from Pixel — woof");
+expect("interface implementation", dog.describe() == "Dog: Pixel");
+expect("instance type inspection", isObject(dog) and typeof(dog) == "Object");
+
+// ---------------------------------------------------------------------------
+// 6. Exceptions, deferred cleanup, generators, and Java interoperability
+// ---------------------------------------------------------------------------
+var caughtMessage = "";
+try {
+  throw "showcase exception";
+} catch (error) {
+  caughtMessage = error;
+}
+expect("throw and catch", caughtMessage.contains("showcase exception"));
+
+var cleanupCount = 0;
+fun cleanupExample() {
+  defer {
+    cleanupCount += 1;
+  }
+  cleanupCount += 10;
+}
+cleanupExample();
+expect("defer runs when function scope exits", cleanupCount == 11);
+
+fun makeSequence() {
+  yield 7;
+  yield 14;
+  yield 21;
+}
+var sequence = makeSequence();
+var firstYield = sequence.next();
+var secondYield = sequence.next();
+expect("generator next() yields values", firstYield.value == 7 and secondYield.value == 14);
+
+var generatorTotal = 0;
+for (var yielded in makeSequence()) {
+  generatorTotal += yielded;
+}
+expect("generator iteration", generatorTotal == 42);
+
+var javaRoot = java.lang.Math.sqrt(81);
+var javaText = java.lang.StringBuilder("YouMeKa");
+expect("Java static method interop", javaRoot == 9);
+expect("Java constructor and instance method interop", javaText.length() == 7);
+
+// ---------------------------------------------------------------------------
+// Summary
+// ---------------------------------------------------------------------------
+print "------------------------------------------------------------";
+print("Showcase result: " + passed + " passed, " + failed + " failed.");
+if (failed == 0) {
+  print "All language showcase checks passed.";
+} else {
+  print "One or more checks failed; see the output above.";
+}
+print "============================================================";
