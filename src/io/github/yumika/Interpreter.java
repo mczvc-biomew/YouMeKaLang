@@ -1165,6 +1165,65 @@ public class Interpreter implements
     if ("__class__".equals(expr.name.lexeme)) {
       return getTypeName(object);
     }
+    // Native list properties and methods. List literals are Java Lists internally,
+    // but unlike YmkInstance they do not have fields. Expose a small collection API
+    // so YMK code can append and query list literals with `items.add(value)` and
+    // `items.length` without confusing them with Java class properties.
+    if (object instanceof List<?> rawList) {
+      @SuppressWarnings("unchecked")
+      List<Object> list = (List<Object>) rawList;
+      switch (expr.name.lexeme) {
+        case "length":
+          return (double) list.size();
+        case "size":
+          return new YmkNativeFunction("size", 0,
+              (interpreter, args) -> (double) list.size());
+        case "isEmpty":
+          return new YmkNativeFunction("isEmpty", 0,
+              (interpreter, args) -> list.isEmpty());
+        case "add":
+        case "append":
+        case "push":
+          return new YmkNativeFunction("add", 1, (interpreter, args) -> {
+            list.add(args.get(0));
+            return (double) list.size();
+          });
+        case "get":
+          return new YmkNativeFunction("get", 1, (interpreter, args) -> {
+            Object index = args.get(0);
+            if (!(index instanceof Number number)) {
+              throw new RuntimeError(null, "List index must be a number.");
+            }
+            int i = number.intValue();
+            if (i < 0 || i >= list.size()) {
+              throw new RuntimeError(null, "List index out of bounds.");
+            }
+            return list.get(i);
+          });
+        case "removeAt":
+          return new YmkNativeFunction("removeAt", 1, (interpreter, args) -> {
+            Object index = args.get(0);
+            if (!(index instanceof Number number)) {
+              throw new RuntimeError(null, "List index must be a number.");
+            }
+            int i = number.intValue();
+            if (i < 0 || i >= list.size()) {
+              throw new RuntimeError(null, "List index out of bounds.");
+            }
+            return list.remove(i);
+          });
+        case "clear":
+          return new YmkNativeFunction("clear", 0, (interpreter, args) -> {
+            list.clear();
+            return null;
+          });
+        case "contains":
+          return new YmkNativeFunction("contains", 1,
+              (interpreter, args) -> list.contains(args.get(0)));
+        default:
+          break;
+      }
+    }
 
     // Support for Java interop
     if (object instanceof JavaPackage) {
