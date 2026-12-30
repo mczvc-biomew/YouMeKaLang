@@ -78,6 +78,11 @@ public class YmkGenerator implements YmkCallable {
     }
 
     @Override
+    public Void visitBreakStmt(Stmt.BreakStmt stmt) {
+      return null;
+    }
+
+    @Override
     public Void visitDeferStmt(Stmt.Defer stmt) {
       // A yield inside a deferred body is not supported: cleanup must be
       // synchronous when its scope exits.

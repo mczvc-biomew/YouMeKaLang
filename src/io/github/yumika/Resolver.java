@@ -10,6 +10,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   private final Stack<Map<String, Boolean>> scopes = new Stack<>();
 
   private FunctionType currentFunction = FunctionType.NONE;
+  private int loopDepth = 0;
 
   Resolver(Interpreter interpreter) { this.interpreter = interpreter; }
 
@@ -36,6 +37,14 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     for (Stmt statement : statements) {
       resolve(statement);
     }
+  }
+
+  @Override
+  public Void visitBreakStmt(Stmt.BreakStmt stmt) {
+    if (loopDepth == 0) {
+      YouMeKa.error(stmt.keyword, "Can't use 'break' outside of a loop.");
+    }
+    return null;
   }
 
   @Override
@@ -148,6 +157,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   @Override
   public Void visitForEachStmt(Stmt.ForEach stmt) {
     beginScope(); // Create a new local scope for the loop variable
+    loopDepth++;
 
     // Declare and define the loop variable
     declare(stmt.variable);
@@ -159,6 +169,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     // Resolve the loop body
     resolve(stmt.body);
 
+    loopDepth--;
     endScope(); // End the for-loop scope
     return null;
   }
@@ -166,6 +177,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   @Override
   public Void visitForStmt(Stmt.For stmt) {
     beginScope();
+    loopDepth++;
 
     // Resolve initializer (e.g., var i = 0)
     if (stmt.initializer != null) {
@@ -185,6 +197,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     // Resolve loop body
     resolve(stmt.body);
 
+    loopDepth--;
     endScope();
     return null;
   }
@@ -305,7 +318,9 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   @Override
   public Void visitWhileStmt(Stmt.While stmt) {
     resolve(stmt.condition);
+    loopDepth++;
     resolve(stmt.body);
+    loopDepth--;
     return null;
   }
 
@@ -603,6 +618,8 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
   private void resolveFunction(
       Stmt.Function function, FunctionType type) {
     FunctionType enclosingFunction = currentFunction;
+    int enclosingLoopDepth = loopDepth;
+    loopDepth = 0;
     currentFunction = type;
 
     beginScope();
@@ -626,10 +643,13 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     endScope();
     // restore-current-function
     currentFunction = enclosingFunction;
+    loopDepth = enclosingLoopDepth;
   }
 
   private void resolveFunction(Expr.Function function, FunctionType type) {
     FunctionType enclosingFunction = currentFunction;
+    int enclosingLoopDepth = loopDepth;
+    loopDepth = 0;
     currentFunction = type;
 
     beginScope();
@@ -641,6 +661,7 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     endScope();
 
     currentFunction = enclosingFunction;
+    loopDepth = enclosingLoopDepth;
   }
 
   private void beginScope() { scopes.push(new HashMap<String, Boolean>()); }

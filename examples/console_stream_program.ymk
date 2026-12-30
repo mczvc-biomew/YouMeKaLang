@@ -1,0 +1,20 @@
+// Lower-level example: use ConsoleOutputStream directly with PrintStream.
+var Console = io.github.yumika.Console;
+var ConsoleOutputStream = io.github.yumika.ConsoleOutputStream;
+var PrintStream = java.io.PrintStream;
+
+var console = Console("ConsoleOutputStream example");
+var output = ConsoleOutputStream(console);
+var stream = PrintStream(output, true, "UTF-8");
+
+stream.println("Written through ConsoleOutputStream.");
+stream.println("This uses the standard Java OutputStream API.");
+stream.flush();
+
+console.writeLine("You can also write through the Console convenience methods.");
+console.writeLine("Close the window when finished.");
+while (console.isOpen()) {
+    java.lang.Thread.sleep(100);
+}
+stream.close();
+console.close();

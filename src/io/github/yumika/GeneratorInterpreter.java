@@ -50,6 +50,11 @@ public class GeneratorInterpreter {
 
   private class GeneratorExecutor implements Stmt.Visitor<Void>, Expr.Visitor<Object> {
     @Override
+    public Void visitBreakStmt(Stmt.BreakStmt stmt) {
+      throw new Stmt.Break();
+    }
+
+    @Override
     public Void visitBlockStmt(Stmt.Block stmt) {
       executeBlock(stmt.statements, new Environment(environment));
       return null;
@@ -107,7 +112,11 @@ public class GeneratorInterpreter {
     @Override
     public Void visitWhileStmt(Stmt.While stmt) {
       while (isTruthy(evaluate(stmt.condition))) {
-        execute(stmt.body);
+        try {
+          execute(stmt.body);
+        } catch (Stmt.Break stopLoop) {
+          break;
+        }
       }
       return null;
     }

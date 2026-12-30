@@ -15,6 +15,7 @@ class Scanner {
     keywords.put("abstract", ABSTRACT);
     keywords.put("and", AND);
     keywords.put("as", AS);
+    keywords.put("break", BREAK);
     keywords.put("case", CASE);
     keywords.put("catch", CATCH);
     keywords.put("class", CLASS);

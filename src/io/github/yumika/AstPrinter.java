@@ -14,6 +14,11 @@ class AstPrinter implements Expr.Visitor<String>, Stmt.Visitor<String> {
   String print(Stmt stmt) { return stmt.accept(this); }
 
   @Override
+  public String visitBreakStmt(Stmt.BreakStmt stmt) {
+    return "(break)";
+  }
+
+  @Override
   public String visitBlockStmt(Stmt.Block stmt) {
     StringBuilder builder = new StringBuilder();
     builder.append("(block ");

@@ -1,0 +1,33 @@
+// YouMeKa Console program example.
+// Run this file with F5. It opens a standalone output console window.
+
+var Console = io.github.yumika.Console;
+var console = Console("My YouMeKa Program");
+
+console.writeLine("========================================");
+console.writeLine("       Hello from YouMeKa Console");
+console.writeLine("========================================");
+console.writeLine("Direct Console.println() output works.");
+console.write("This line uses print() without a newline. ");
+console.writeLine("This continues on the same line.");
+console.printf("Formatted values: %.0f, %.2f, %s\n", 42, 3.14159, "YouMeKa");
+
+// Redirect the standard output streams so the language's built-in
+// print() and puts() functions also appear in this Console window.
+console.redirectSystemStreams();
+print("Built-in print() is now redirected to the Console window.");
+puts("Built-in puts() writes without adding a newline.");
+console.writeLine("  <- and direct Console output can be mixed.");
+print("UTF-8 output: Hello, 世界! 你好!");
+
+// You can capture the Console text, clear it, or restore standard streams.
+var captured = console.getText();
+console.restoreSystemStreams();
+print("The Console captured " + captured.length + " characters.");
+console.writeLine("The main program output has been restored.");
+console.writeLine("Close this window to finish the example.");
+
+// Keep the YMK process alive until the user closes the Console window.
+while (console.isOpen()) {
+    java.lang.Thread.sleep(100);
+}

@@ -94,6 +94,8 @@ class Parser {
   }
 
   private Stmt statement() {
+    if (match(BREAK)) return breakStatement();
+
     if (match(DEFER)) return new Stmt.Defer(statement());
 
     if (match(IMPORT)) return importStatement();
@@ -118,6 +120,12 @@ class Parser {
     if (match(THROW)) return throwStatement();
 
     return expressionStatement();
+  }
+
+  private Stmt breakStatement() {
+    Token keyword = previous();
+    consume(SEMICOLON, "Expect ';' after 'break'.");
+    return new Stmt.BreakStmt(keyword);
   }
 
   private Stmt caseStatement() {
@@ -1250,6 +1258,7 @@ class Parser {
       if (previous().type == SEMICOLON) return;
 
       switch (peek().type) {
+        case BREAK:
         case CLASS:
         case FUN:
         case VAR:

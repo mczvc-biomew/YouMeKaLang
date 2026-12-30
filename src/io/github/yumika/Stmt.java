@@ -6,6 +6,7 @@ import java.util.Map;
 abstract class Stmt {
   interface Visitor<R> {
     R visitBlockStmt(Block stmt);
+    R visitBreakStmt(BreakStmt stmt);
     R visitCaseStmt(Case stmt);
     R visitClassStmt(Class stmt);
     R visitDestructuringVarStmt(DestructuringVarStmt stmt);
@@ -26,8 +27,20 @@ abstract class Stmt {
     R visitVarStmt(Var stmt);
     R visitWhileStmt(While stmt);
   }
-  public static class Break extends RuntimeException {}
+  /** Internal signal used to unwind to the nearest loop. */
+  public static class Break extends RuntimeException {
+    public Break() { super(null, null, false, false); }
+  }
   public static class Continue extends RuntimeException {}
+
+  static class BreakStmt extends Stmt {
+    BreakStmt(Token keyword) { this.keyword = keyword; }
+
+    @Override
+    <R> R accept(Visitor<R> visitor) { return visitor.visitBreakStmt(this); }
+
+    final Token keyword;
+  }
 
   static class Block extends Stmt {
     Block(List<Stmt> statements) { this.statements = statements; }
