@@ -70,6 +70,8 @@ public class Interpreter implements
     // libraries are optional at compile time and must be on the runtime classpath.
     globals.define("org", new JavaPackage("org"));
     globals.define("lwjgl", new JavaPackage("org.lwjgl"));
+    // Project-local extension namespace for compiled helpers called from YMK.
+    globals.define("fractal", new JavaPackage("io.github.yumika.fractal"));
     globals.define("Math", new YmkMath(this));
   }
 
