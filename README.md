@@ -75,7 +75,6 @@ To create an expressive, extensible, and versatile programming language that bri
 **Enjoy!**
 
 # Greets:
----
 > [A]bsolutely [N]ot [Y]our [A]verage BASIC
 > 
 > "The little toy language that could."
