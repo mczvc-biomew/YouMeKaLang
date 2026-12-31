@@ -1,0 +1,243 @@
+// Flappy AI — Flappy Bird with an evolving 5-6-1 neural network.
+// Controls: SPACE = flap (manual mode), A = toggle AI, R = restart, ESC = quit.
+// AI learning is performed in YouMeKa: weights, inference, mutation and fitness selection.
+
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL11;
+var Math = java.lang.Math;
+var System = java.lang.System;
+
+var W = 960;
+var H = 640;
+GLFW.glfwInit();
+var window = GLFW.glfwCreateWindow(W, H, "YouMeKa Flappy AI | SPACE flap | A AI | R restart", 0, 0);
+if (window == 0) {
+    print("Could not create GLFW window. Check LWJGL 3.3.6 natives and display server.");
+} else {
+    GLFW.glfwMakeContextCurrent(window);
+    lwjgl.opengl.GL.createCapabilities();
+    GLFW.glfwSwapInterval(1);
+    GL.glViewport(0, 0, W, H);
+    GL.glMatrixMode(GL.GL_PROJECTION);
+    GL.glLoadIdentity();
+    GL.glOrtho(0, W, H, 0, -1, 1);
+    GL.glMatrixMode(GL.GL_MODELVIEW);
+    GL.glLoadIdentity();
+
+    var rand = fun(min, max) { return min + Math.random() * (max - min); };
+    var clamp = fun(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); };
+    var sigmoid = fun(x) { return 1.0 / (1.0 + Math.exp(-clamp(x, -30.0, 30.0))); };
+
+    // Neural network: 5 inputs -> 6 hidden neurons -> 1 flap probability.
+    // genome layout: 5x6 input weights, 6 hidden biases, 6 output weights, output bias.
+    var newGenome = fun() {
+        var g = [];
+        for (var i = 0; i < 43; i = i + 1) g.add(rand(-1.0, 1.0));
+        return g;
+    };
+    var cloneGenome = fun(source) {
+        var copy = [];
+        for (var i = 0; i < source.length; i = i + 1) copy.add(source[i]);
+        return copy;
+    };
+    var mutate = fun(source, strength) {
+        var child = cloneGenome(source);
+        for (var i = 0; i < child.length; i = i + 1) {
+            if (Math.random() < 0.24) child[i] = child[i] + rand(-strength, strength);
+        }
+        return child;
+    };
+    var think = fun(g, birdY, velocity, dx, gapY, gapSize) {
+        var input = [birdY / H, velocity / 10.0, dx / W, gapY / H, gapSize / H];
+        var hidden = [];
+        for (var h = 0; h < 6; h = h + 1) {
+            var total = g[30 + h];
+            for (var i = 0; i < 5; i = i + 1) total = total + input[i] * g[i * 6 + h];
+            hidden.add(sigmoid(total));
+        }
+        var output = g[42];
+        for (var h = 0; h < 6; h = h + 1) output = output + hidden[h] * g[36 + h];
+        return sigmoid(output);
+    };
+
+    var birdX = 190.0;
+    var birdY = 300.0;
+    var birdV = 0.0;
+    var gravity = 0.42;
+    var flapPower = -7.4;
+    var pipeSpeed = 3.2;
+    var pipeW = 78.0;
+    var gapSize = 190.0;
+    var pipes = [];
+    var score = 0;
+    var bestScore = 0;
+    var generation = 1;
+    var aiMode = true;
+    var alive = true;
+    var started = false;
+    var lastSpace = false;
+    var lastA = false;
+    var lastR = false;
+    var lastEscape = false;
+    var genome = newGenome();
+    var champion = cloneGenome(genome);
+    var championFitness = -1.0;
+    var mutationStrength = 0.55;
+    var frame = 0;
+    var titleTick = 0;
+
+    var addPipe = fun(x) {
+        var gapY = rand(150.0, H - 150.0);
+        pipes.add([x, gapY, false]);
+    };
+    var resetGame = fun() {
+        birdY = 300.0;
+        birdV = 0.0;
+        pipes = [];
+        addPipe(620.0);
+        addPipe(980.0);
+        addPipe(1340.0);
+        score = 0;
+        frame = 0;
+        alive = true;
+        started = true;
+    };
+    var nearestPipe = fun() {
+        var selected = pipes[0];
+        for (var i = 0; i < pipes.length; i = i + 1) {
+            if (pipes[i][0] + pipeW >= birdX - 12.0) { selected = pipes[i]; break; }
+        }
+        return selected;
+    };
+    var learn = fun() {
+        var fitness = score + frame * 0.0001;
+        if (score > bestScore) bestScore = score;
+        if (fitness > championFitness) {
+            championFitness = fitness;
+            champion = cloneGenome(genome);
+            mutationStrength = Math.max(0.12, mutationStrength * 0.97);
+        } else {
+            mutationStrength = Math.min(1.2, mutationStrength * 1.04);
+        }
+        genome = mutate(champion, mutationStrength);
+        generation = generation + 1;
+    };
+    var die = fun() {
+        if (alive) {
+            alive = false;
+            if (aiMode) learn();
+        }
+    };
+    var flap = fun() { birdV = flapPower; started = true; };
+
+    resetGame();
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        GLFW.glfwPollEvents();
+        var space = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_SPACE) == GLFW.GLFW_PRESS;
+        var aKey = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_A) == GLFW.GLFW_PRESS;
+        var rKey = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_R) == GLFW.GLFW_PRESS;
+        var esc = GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS;
+        if (space and not lastSpace and not aiMode and alive) flap();
+        if (aKey and not lastA) { aiMode = not aiMode; }
+        if (rKey and not lastR) { resetGame(); }
+        if (esc) GLFW.glfwSetWindowShouldClose(window, true);
+        lastSpace = space; lastA = aKey; lastR = rKey; lastEscape = esc;
+        titleTick = titleTick + 1;
+        if (titleTick >= 20) {
+            var modeLabel = "MANUAL";
+            if (aiMode) modeLabel = "AI TRAINING";
+            GLFW.glfwSetWindowTitle(window, "YouMeKa Flappy AI | " + modeLabel + " | Gen " + generation + " | Score " + score + " | Best " + bestScore);
+            titleTick = 0;
+        }
+
+        if (alive) {
+            var target = nearestPipe();
+            if (aiMode) {
+                var decision = think(genome, birdY, birdV, target[0] - birdX, target[1], gapSize);
+                if (decision > 0.52) flap();
+            }
+            birdV = birdV + gravity;
+            birdY = birdY + birdV;
+            for (var i = 0; i < pipes.length; i = i + 1) {
+                var pipe = pipes[i];
+                pipe[0] = pipe[0] - pipeSpeed;
+                var px = pipe[0];
+                var gy = pipe[1];
+                if (not pipe[2] and px + pipeW < birdX) {
+                    pipe[2] = 1;
+                    score = score + 1;
+                }
+                if (birdX + 15.0 > px and birdX - 15.0 < px + pipeW) {
+                    if (birdY - 13.0 < gy - gapSize / 2.0 or birdY + 13.0 > gy + gapSize / 2.0) die();
+                }
+            }
+            if (pipes[0][0] < -pipeW) {
+                var remaining = [];
+                for (var p = 1; p < pipes.length; p = p + 1) remaining.add(pipes[p]);
+                pipes = remaining;
+                addPipe(pipes[pipes.length - 1][0] + 360.0);
+            }
+            if (birdY < 12.0 or birdY > H - 12.0) die();
+            frame = frame + 1;
+        } else {
+            // AI immediately starts the next trial; manual mode waits for R.
+            if (aiMode) resetGame();
+        }
+
+        // Render.
+        GL.glClearColor(0.025, 0.055, 0.11, 1.0);
+        GL.glClear(GL.GL_COLOR_BUFFER_BIT);
+        GL.glLoadIdentity();
+
+        // Background stars.
+        GL.glPointSize(2.0);
+        GL.glColor3f(0.20, 0.34, 0.48);
+        GL.glBegin(GL.GL_POINTS);
+        for (var s = 0; s < 55; s = s + 1) GL.glVertex2f((s * 173 + 41), (s * 97 + 29));
+        GL.glEnd();
+
+        // Pipes and luminous edges.
+        for (var i = 0; i < pipes.length; i = i + 1) {
+            var px = pipes[i][0];
+            var gy = pipes[i][1];
+            GL.glColor3f(0.08, 0.68, 0.43);
+            GL.glBegin(GL.GL_QUADS);
+            GL.glVertex2f(px, 0); GL.glVertex2f(px + pipeW, 0);
+            GL.glVertex2f(px + pipeW, gy - gapSize / 2.0); GL.glVertex2f(px, gy - gapSize / 2.0);
+            GL.glVertex2f(px, gy + gapSize / 2.0); GL.glVertex2f(px + pipeW, gy + gapSize / 2.0);
+            GL.glVertex2f(px + pipeW, H); GL.glVertex2f(px, H);
+            GL.glEnd();
+            GL.glColor3f(0.28, 1.0, 0.70);
+            GL.glLineWidth(4.0);
+            GL.glBegin(GL.GL_LINES);
+            GL.glVertex2f(px + 4, 0); GL.glVertex2f(px + 4, gy - gapSize / 2.0);
+            GL.glVertex2f(px + 4, gy + gapSize / 2.0); GL.glVertex2f(px + 4, H);
+            GL.glEnd();
+        }
+
+        // Bird glow and body.
+        GL.glColor4f(1.0, 0.78, 0.12, 0.18);
+        GL.glBegin(GL.GL_TRIANGLE_FAN);
+        GL.glVertex2f(birdX, birdY);
+        for (var a = 0; a <= 32; a = a + 1) {
+            var angle = a * 6.283185307179586 / 32.0;
+            GL.glVertex2f(birdX + Math.cos(angle) * 25.0, birdY + Math.sin(angle) * 25.0);
+        }
+        GL.glEnd();
+        GL.glColor3f(1.0, 0.78, 0.12);
+        GL.glBegin(GL.GL_TRIANGLE_FAN);
+        GL.glVertex2f(birdX, birdY);
+        for (var a = 0; a <= 24; a = a + 1) {
+            var angle = a * 6.283185307179586 / 24.0;
+            GL.glVertex2f(birdX + Math.cos(angle) * 14.0, birdY + Math.sin(angle) * 11.0);
+        }
+        GL.glEnd();
+        GL.glColor3f(0.08, 0.10, 0.14);
+        GL.glPointSize(4.0);
+        GL.glBegin(GL.GL_POINTS); GL.glVertex2f(birdX + 5.0, birdY - 3.0); GL.glEnd();
+
+        GLFW.glfwSwapBuffers(window);
+    }
+    GLFW.glfwDestroyWindow(window);
+    GLFW.glfwTerminate();
+}
