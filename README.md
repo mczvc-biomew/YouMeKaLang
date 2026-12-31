@@ -73,3 +73,13 @@ To create an expressive, extensible, and versatile programming language that bri
 > See [helloWorld](./helloWorld.ymk)
 ---
 **Enjoy!**
+
+# Greets:
+---
+> [A]bsolutely [N]ot [Y]our [A]verage BASIC
+> 
+> "The little toy language that could."
+> 
+> [AnyaBasic](https://github.com/relminator/AnyaBasic)
+> 
+> Sir [Richard Eric Lope](https://www.facebook.com/AnyaBasic)
