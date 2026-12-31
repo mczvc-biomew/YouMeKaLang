@@ -62,12 +62,21 @@ To create an expressive, extensible, and versatile programming language that bri
 
 ## How to use:
 ### Download [YMK-0.0.9rc1](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YMK-0.0.9rc1.jar)
-### Download [YouMeKa-IDE-1.0.0](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YouMeKa-IDE-1.0.0.jar)
-
 > execute
 > ``java -jar <name-of-ymk-executable> <source-file.ymk>``
 
 > for example ``java -Dorg.lwjgl.util.Debug=true -Dymk.classpath=lwjgl-release-3.3.6-custom/ -jar YMK-0.0.9rc1.jar examples/fractal_renderer-fast.ymk``
+### Download [YouMeKa-IDE-1.0.0](https://github.com/mczvc-biomew/YouMeKaLang/releases/download/0.0.9rc1/YouMeKa-IDE-1.0.0.jar)
+> or execute IDE. 
+> 
+> ``java -jar YouMeKa-IDE-1.0.0.jar``
+> 
+> Configure runtime settings.
+> 
+> External Interpreter Jar should be ``/path/to/YMK-0.0.9rc1.jar``
+> 
+> External Java classpath ``./lwjgl-release-3.3.6-custom``
+
 
 ## Examples:
 > See [helloWorld](./helloWorld.ymk)
@@ -75,11 +84,10 @@ To create an expressive, extensible, and versatile programming language that bri
 **Enjoy!**
 
 # Greets:
----
 > [A]bsolutely [N]ot [Y]our [A]verage BASIC
-> 
+>
 > "The little toy language that could."
-> 
+>
 > [AnyaBasic](https://github.com/relminator/AnyaBasic)
-> 
+>
 > Sir [Richard Eric Lope](https://www.facebook.com/AnyaBasic)
