@@ -1,0 +1,54 @@
+// Notes app on the Django-style framework. Open http://localhost:8000
+import modules.django;
+
+// The "model": notes are kept in memory.
+var notes = [];
+
+var PAGE = "<!doctype html><meta charset='utf-8'><title>Notes</title><h1>Notes</h1>"
+    + "<ul>{{ items|safe }}</ul>"
+    + "<form method='post' action='/add/'>{{ csrf }}"
+    + "<input name='text' required maxlength='200'> <button>Add note</button></form>";
+
+// ---------- Views ----------
+
+fun index(request) {
+    var items = "";
+    for (var i = 0; i < notes.length; i++) {
+        var row = django.render("<li><a href='/notes/{{ id }}/'>{{ text }}</a></li>",
+            { id: i, text: notes[i] });
+        items = items + row.body;
+    }
+    return django.render(PAGE, { items: items });
+}
+
+fun add(request) {
+    var text = django.field(request, "text");
+    if (request.method == "POST" and text != "") {
+        notes.add(text);
+    }
+    return django.redirect("/");
+}
+
+fun detail(request) {
+    var id = java.lang.Integer.parseInt(request.args[0]);
+    if (id >= notes.length) {
+        return django.NotFound();
+    }
+    return django.render("<meta charset='utf-8'><h1>Note {{ id }}</h1><p>{{ text }}</p><a href='/'>Back</a>",
+        { id: id, text: notes[id] });
+}
+
+fun count(request) {
+    return django.JsonResponse("{\"notes\": " + django.show(notes.length) + "}");
+}
+
+// ---------- URLs ----------
+
+var urlpatterns = [
+    django.path("", index),
+    django.path("add/", add),
+    django.path("notes/<int:id>/", detail),
+    django.path("api/count/", count)
+];
+
+django.runserver(urlpatterns, 8000);
