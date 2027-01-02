@@ -1,0 +1,106 @@
+// YouMeKa Graphics Library Showcase
+// Run from the project root:
+// java -Dymk.classpath="/path/to/lwjgl-release-3.3.6-custom" \
+//      -jar YMK-0.0.9rc1.jar examples/graphics_showcase.ymk
+
+import modules.graphics;
+
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL;
+
+var WIDTH = 1280;
+var HEIGHT = 720;
+var window = 0;
+
+fun main() {
+    if (!GLFW.glfwInit()) {
+        print "GLFW initialization failed.";
+        return;
+    }
+
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 2);
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 1);
+    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, GLFW.GLFW_FALSE);
+
+    window = GLFW.glfwCreateWindow(
+        WIDTH, HEIGHT, "YouMeKa Graphics Module", 0, 0
+    );
+
+    if (window == 0) {
+        print "Window creation failed.";
+        GLFW.glfwTerminate();
+        return;
+    }
+
+    GLFW.glfwMakeContextCurrent(window);
+    GLFW.glfwSwapInterval(1);
+    GL.createCapabilities();
+
+    graphics.init2D(WIDTH, HEIGHT);
+
+    var start = GLFW.glfwGetTime();
+
+    while (!GLFW.glfwWindowShouldClose(window)) {
+        GLFW.glfwPollEvents();
+
+        if (GLFW.glfwGetKey(window, GLFW.GLFW_KEY_ESCAPE) == GLFW.GLFW_PRESS) {
+            GLFW.glfwSetWindowShouldClose(window, true);
+        }
+
+        var t = GLFW.glfwGetTime() - start;
+
+        graphics.clear(0.012, 0.018, 0.035, 1.0);
+
+        // Backdrop and grid.
+        graphics.gradientRect(
+            0, 0, WIDTH, HEIGHT,
+            0.025, 0.045, 0.09,
+            0.005, 0.008, 0.02, 1.0
+        );
+        graphics.grid(
+            40, 40, 1200, 640, 40,
+            0.12, 0.25, 0.38, 0.22, 1.0
+        );
+
+        // Geometric primitives.
+        graphics.rect(75, 90, 260, 120, 0.08, 0.55, 0.75, 0.9);
+        graphics.outlineRect(75, 90, 260, 120, 0.5, 0.9, 1.0, 1.0, 2.0);
+
+        graphics.circle(500, 150, 65, 0.95, 0.32, 0.16, 0.95, 64);
+        graphics.ring(500, 150, 82, 1.0, 0.72, 0.3, 0.9, 64, 3.0);
+
+        graphics.triangle(
+            690, 215, 800, 55, 910, 215,
+            0.25, 0.8, 0.48, 0.95
+        );
+
+        // Animated orbit.
+        var orbitX = 1040 + Math.cos(t * 1.2) * 90;
+        var orbitY = 155 + Math.sin(t * 1.2) * 55;
+
+        graphics.ring(1040, 155, 105, 0.3, 0.65, 1.0, 0.65, 80, 2.0);
+        graphics.circle(orbitX, orbitY, 18, 1.0, 0.8, 0.25, 1.0, 32);
+        graphics.circle(1040, 155, 32, 0.3, 0.65, 1.0, 0.9, 48);
+
+        // Additive glow points.
+        graphics.setBlendAdditive();
+        for (var i = 0; i < 36; i++) {
+            var px = 120 + i * 29;
+            var py = 430 + Math.sin(t * 2.0 + i * 0.35) * 24;
+            graphics.circle(px, py, 5, 0.15, 0.65, 1.0, 0.45, 16);
+        }
+        graphics.setBlendAlpha();
+
+        // Footer accent.
+        graphics.line(75, 590, 1205, 590, 0.25, 0.75, 0.95, 0.8, 2.0);
+        graphics.rect(75, 610, 1130, 3, 0.15, 0.35, 0.55, 0.65);
+
+        GLFW.glfwSwapBuffers(window);
+    }
+
+    GLFW.glfwDestroyWindow(window);
+    GLFW.glfwTerminate();
+    print "Graphics showcase closed.";
+}
+
+main();
