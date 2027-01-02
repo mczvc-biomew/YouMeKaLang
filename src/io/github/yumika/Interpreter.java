@@ -791,7 +791,15 @@ public class Interpreter implements
   public Void visitTryCatchStmt(Stmt.TryCatch stmt) {
     try {
       executeBlock(stmt.tryBlock, new Environment(environment));
-    } catch (RuntimeError err) {
+    } catch (RuntimeException err) {
+      // return, break, continue and yield travel as exceptions: let them pass.
+      if (err instanceof Return || err instanceof Stmt.Break || err instanceof Stmt.Continue
+          || err instanceof GeneratorInterpreter.GeneratorComplete
+          || err instanceof GeneratorInterpreter.YieldException
+          || err instanceof YmkGenerator.GeneratorDetectedException) {
+        throw err;
+      }
+      // Everything else, including Java exceptions such as timeouts, is catchable.
       Environment catchEnv = new Environment(environment);
       catchEnv.define(stmt.errorVar.lexeme, err.getMessage());
       executeBlock(stmt.catchBlock, catchEnv);
