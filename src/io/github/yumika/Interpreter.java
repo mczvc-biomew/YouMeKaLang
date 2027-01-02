@@ -6,6 +6,7 @@ import io.github.yumika.modules.YmkMath;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.concurrent.Executors;
@@ -590,10 +591,14 @@ public class Interpreter implements
 
   @Override
   public Void visitImportStmt(Stmt.Import stmt) {
-    String alias = stmt.alias != null ? stmt.alias.lexeme : stmt.path.lexeme;
+    // A dotted import defaults to the final path segment as its namespace:
+    // import modules.graphics; -> graphics.*
+    String alias = stmt.alias != null ? stmt.alias.lexeme
+        : (stmt.pathParts.size() > 1
+            ? stmt.pathParts.get(stmt.pathParts.size() - 1).lexeme : null);
 
-    if (environment.exists(alias)) {
-      System.err.println("Warning: '"  + alias + "' already imported." + stmt.alias.line);
+    if (alias != null && environment.exists(alias)) {
+      System.err.println("Warning: '" + alias + "' already imported." + stmt.alias.line);
       return null;
     }
 
@@ -601,7 +606,6 @@ public class Interpreter implements
       return null;
     }
     StringBuilder pathBuilder = new StringBuilder();
-    String aliasName = stmt.alias.lexeme;
 
     for (int i = 0; i < stmt.pathParts.size(); i++) {
       pathBuilder.append(stmt.pathParts.get(i).lexeme);
@@ -612,7 +616,7 @@ public class Interpreter implements
 
     String path = pathBuilder.toString();
 
-    String sourcePath = System.getProperty("user.dir") + '/' + resolveModulePath(path);
+    String sourcePath = resolveModulePath(path);
 
     String source;
     try {
@@ -626,15 +630,25 @@ public class Interpreter implements
 
     Environment moduleEnv = new Environment(); // isolated;
 
-    Interpreter moduleInterpreter = new Interpreter(moduleEnv);
+    // Imported modules share the interpreter's global built-ins and Java
+    // package bridges (lwjgl, Math, java, org, etc.) while keeping their
+    // own declarations in a child environment.
+    moduleEnv = new Environment(this.globals);
+    Interpreter moduleInterpreter = new Interpreter(this, moduleEnv);
     for (Stmt s : statements) {
       moduleInterpreter.interpret(Collections.singletonList(s));
     }
 
-    YmkClass moduleKlass = new YmkClass("Module", null, new HashMap<>(), true);
-    YmkInstance namespace = new YmkInstance(moduleKlass);
-    moduleEnv.forEach((k, v) -> namespace.set(k, v, this));
-    environment.define(aliasName, namespace);
+    if (alias != null) {
+      YmkClass moduleKlass = new YmkClass("Module", null, new HashMap<>(), true);
+      YmkInstance namespace = new YmkInstance(moduleKlass);
+      moduleEnv.forEach((k, v) -> namespace.set(k, v, this));
+      environment.define(alias, namespace);
+    } else {
+      // Plain imports expose module declarations directly:
+      // import graphics; -> drawCircle(...)
+      moduleEnv.forEach((k, v) -> environment.define(k, v));
+    }
 
     return null;
   }
@@ -645,21 +659,94 @@ public class Interpreter implements
     return null;
   }
 
-  private String resolveModulePath(String importPath) {
-    // Normalize to use forward slashes
-    String normalized = importPath.replace(".", "/");
+  private String resolveModulePath(String moduleName) {
+    // Convert dotted module notation into a filesystem path.
+    // modules.graphics -> modules/graphics
+    String relativePath = moduleName
+        .replace('.', File.separatorChar)
+        .replace('/', File.separatorChar);
 
-    // Add your supported extensions in order of priority
-    String[] extensions = { ".ymk", ".yumika", ".mika" };
+    // Remove accidental leading separators.
+    while (relativePath.startsWith(File.separator)) {
+      relativePath = relativePath.substring(1);
+    }
 
-    for (String ext : extensions) {
-      File candidate = new File(normalized + ext);
-      if (candidate.exists()) {
-        return candidate.getPath();
+    // Resolve the directory containing the interpreter JAR.
+    Path jarDirectory;
+
+    try {
+      Path jarPath = Paths.get(
+          YouMeKa.class
+              .getProtectionDomain()
+              .getCodeSource()
+              .getLocation()
+              .toURI()
+      );
+
+      if (Files.isRegularFile(jarPath)) {
+        jarDirectory = jarPath.getParent();
+      } else {
+        // Running from IDE/classes directory.
+        jarDirectory = jarPath;
+      }
+
+    } catch (Exception e) {
+      throw new RuntimeException(
+          "Cannot determine interpreter location.", e
+      );
+    }
+
+    // Search roots.
+    List<Path> searchRoots = new ArrayList<>();
+
+    // Primary: directory containing interpreter JAR.
+    searchRoots.add(jarDirectory);
+
+    // Also support execution from the current working directory.
+    searchRoots.add(Paths.get("").toAbsolutePath());
+
+    // Search each root.
+    for (Path root : searchRoots) {
+      Path candidate = root.resolve(relativePath).normalize();
+
+      // Support different module extensions.
+      String[] extensions = {
+          ".ymk",
+          ".yumika",
+          ".mika"
+      };
+
+      for (String extension : extensions) {
+        Path file = candidate.resolveSibling(
+            candidate.getFileName().toString() + extension
+        );
+
+        if (Files.isRegularFile(file)) {
+          return file.toAbsolutePath().normalize().toString();
+        }
+      }
+
+      // Also allow importing a module directory containing an init file.
+      if (Files.isDirectory(candidate)) {
+        for (String init : new String[]{
+            "__init__.ymk",
+            "init.ymk"
+        }) {
+          Path file = candidate.resolve(init);
+
+          if (Files.isRegularFile(file)) {
+            return file.toAbsolutePath().normalize().toString();
+          }
+        }
       }
     }
 
-    throw new RuntimeError(null, "Module '" + importPath + "' not found.");
+    throw new RuntimeException(
+        "Module '" + moduleName + "' not found.\n"
+            + "Interpreter directory: " + jarDirectory
+            + "\nExpected path: "
+            + jarDirectory.resolve(relativePath + ".ymk")
+    );
   }
 
   @Override

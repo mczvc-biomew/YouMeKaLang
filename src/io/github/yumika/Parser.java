@@ -254,7 +254,7 @@ class Parser {
   private Stmt importStatement() {
     List<Token> pathParts = new ArrayList<>();
     Token module = consume(IDENTIFIER, "Expect module name.");
-    Token alias = module;
+    Token alias = null;
     Token path = module;
 
     pathParts.add(module);
