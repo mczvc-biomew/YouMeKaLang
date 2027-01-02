@@ -1,0 +1,76 @@
+// A small web server.
+// Run it, then open http://localhost:8080  (Stop in the IDE to shut it down)
+
+var PORT = 8080;
+var hits = 0;
+
+fun page(title, body) {
+    return "<!doctype html><meta charset='utf-8'><title>" + title + "</title>"
+        + "<h1>" + title + "</h1>" + body
+        + "<p><a href='/'>Home</a> | <a href='/time'>Time</a> | <a href='/api'>API</a></p>";
+}
+
+fun reply(out, status, kind, body) {
+    out.append("HTTP/1.1 " + status + "\r\n"
+        + "Content-Type: " + kind + "; charset=utf-8\r\n"
+        + "Connection: close\r\n\r\n"
+        + body);
+    out.flush();
+}
+
+// Add your own pages here.
+fun route(out, path) {
+    var html = "text/html";
+    if (path == "/") {
+        hits = hits + 1;
+        reply(out, "200 OK", html, page("Hello from YouMeKa", "<p>Visits: " + str(java.lang.Math.round(hits)) + "</p>"));
+    } else if (path == "/time") {
+        reply(out, "200 OK", html, page("Server time", "<p>" + java.time.LocalDateTime.now().toString() + "</p>"));
+    } else if (path == "/api") {
+        reply(out, "200 OK", "application/json", "{\"language\": \"YouMeKa\", \"visits\": " + str(java.lang.Math.round(hits)) + "}");
+    } else {
+        reply(out, "404 Not Found", html, page("404", "<p>Page not found.</p>"));
+    }
+}
+
+fun handle(client) {
+    defer client.close();
+    client.setSoTimeout(3000);   // do not let an idle connection block the server
+
+    var reader = java.io.BufferedReader(java.io.InputStreamReader(client.getInputStream()));
+    var request = reader.readLine();          // e.g. "GET /time HTTP/1.1"
+    if (request == null) {
+        return;
+    }
+    print request;
+
+    var parts = java.util.regex.Pattern.compile(" ").split(request);
+    var out = java.io.PrintStream(client.getOutputStream(), false, "UTF-8");
+    // Java arrays are read through java.lang.reflect.Array.
+    var Array = java.lang.reflect.Array;
+    if (Array.getLength(parts) < 2 or Array.get(parts, 0) != "GET") {
+        reply(out, "405 Method Not Allowed", "text/plain", "Only GET is supported.");
+        return;
+    }
+    // Drop any ?query part.
+    var pieces = java.util.regex.Pattern.compile("[?]").split(Array.get(parts, 1) + " ");
+    route(out, Array.get(pieces, 0).trim());
+}
+
+fun main() {
+    // Listens on this computer only.
+    var address = java.net.InetAddress.getByName("127.0.0.1");
+    var server = java.net.ServerSocket(PORT, 50, address);
+    print "Serving on http://localhost:" + java.lang.String.valueOf(java.lang.Math.round(PORT));
+
+    while (true) {
+        var client = server.accept();
+        try {
+            handle(client);
+        } catch (error) {
+            print "Request failed: " + str(error);
+        }
+    }
+}
+
+main();
