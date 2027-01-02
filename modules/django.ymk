@@ -1,0 +1,186 @@
+// A small Django-style web framework for YouMeKa (not the real Django).
+// URL patterns, views, escaped templates, forms with a CSRF token.
+
+var Pattern = java.util.regex.Pattern;
+var Matcher = java.util.regex.Matcher;
+var Array = java.lang.reflect.Array;
+var token = java.util.UUID.randomUUID().toString();
+
+fun regex(expr, text) {
+    return Pattern.compile(expr).matcher(text);
+}
+
+// ---------- URLs ----------
+
+// path("notes/<int:id>/", view)  Also <str:name>.
+fun path(route, view) {
+    var expr = regex("<int:\\w+>", route).replaceAll("(\\\\d+)");
+    expr = regex("<str:\\w+>", expr).replaceAll("([^/]+)");
+    return { expr: "^/" + expr + "$", view: view };
+}
+
+// ---------- Responses ----------
+
+fun response(status, kind, body, location) {
+    return { status: status, kind: kind, body: body, location: location };
+}
+fun HttpResponse(body) { return response("200 OK", "text/html", body, ""); }
+fun JsonResponse(body) { return response("200 OK", "application/json", body, ""); }
+fun NotFound() { return response("404 Not Found", "text/html", "<h1>404 Not Found</h1>", ""); }
+fun redirect(url) { return response("302 Found", "text/html", "", url); }
+
+// ---------- Templates ----------
+
+// Whole numbers are shown without ".0".
+fun show(value) {
+    if (isNumber(value)) {
+        if (value == Math.floor(value)) {
+            return java.lang.String.valueOf(java.lang.Math.round(value));
+        }
+    }
+    return str(value);
+}
+
+fun escape(text) {
+    var out = regex("&", show(text)).replaceAll("&amp;");
+    out = regex("<", out).replaceAll("&lt;");
+    out = regex(">", out).replaceAll("&gt;");
+    out = regex("\"", out).replaceAll("&quot;");
+    return regex("'", out).replaceAll("&#39;");
+}
+
+// {{ name }} is escaped, {{ name|safe }} is not. {{ csrf }} adds the form token.
+fun render(template, context) {
+    var m = regex("\\{\\{\\s*(\\w+)(\\|safe)?\\s*\\}\\}", template);
+    var out = java.lang.StringBuffer();
+    while (m.find()) {
+        var name = m.group(1);
+        var value = "";
+        if (name == "csrf") {
+            value = "<input type='hidden' name='csrf' value='" + token + "'>";
+        } else {
+            try {
+                value = context[name];
+                if (m.group(2) == null) {
+                    value = escape(value);
+                } else {
+                    value = show(value);
+                }
+            } catch (missing) {
+                value = "";
+            }
+        }
+        m.appendReplacement(out, Matcher.quoteReplacement(value));
+    }
+    m.appendTail(out);
+    return HttpResponse(out.toString());
+}
+
+// ---------- Server ----------
+
+// A submitted form field, or "" if it is missing.
+fun field(request, name) {
+    try {
+        return request.post[name];
+    } catch (missing) {
+        return "";
+    }
+}
+
+fun parseForm(body) {
+    var form = { csrf: "" };
+    var pairs = Pattern.compile("&").split(body);
+    for (var i = 0; i < Array.getLength(pairs); i++) {
+        var kv = Pattern.compile("=").split(Array.get(pairs, i), 2);
+        if (Array.getLength(kv) == 2) {
+            form[java.net.URLDecoder.decode(Array.get(kv, 0), "UTF-8")] =
+                java.net.URLDecoder.decode(Array.get(kv, 1), "UTF-8");
+        }
+    }
+    return form;
+}
+
+fun readRequest(reader) {
+    var first = reader.readLine();
+    if (first == null) {
+        return null;
+    }
+    var line = regex("^(GET|POST) ([^ ?]+)", first);
+    if (!line.find()) {
+        return null;
+    }
+    var size = 0;
+    var header = reader.readLine();
+    while (header != null and header != "") {
+        var found = regex("(?i)^content-length:\\s*(\\d{1,5})$", header);
+        if (found.find()) {
+            size = java.lang.Integer.parseInt(found.group(1));
+        }
+        header = reader.readLine();
+    }
+    var body = java.lang.StringBuilder();
+    for (var i = 0; i < size and i < 20000; i++) {
+        body.appendCodePoint(reader.read());
+    }
+    return { method: line.group(1), path: line.group(2), post: parseForm(body.toString()), args: [] };
+}
+
+fun dispatch(urlpatterns, request) {
+    if (request.method == "POST" and field(request, "csrf") != token) {
+        return response("403 Forbidden", "text/html", "<h1>403 Bad CSRF token</h1>", "");
+    }
+    for (var i = 0; i < urlpatterns.length; i++) {
+        var entry = urlpatterns[i];
+        var m = regex(entry.expr, request.path);
+        if (m.matches()) {
+            for (var n = 1; n <= m.groupCount(); n++) {
+                request.args.add(m.group(n));
+            }
+            var view = entry.view;
+            return view(request);
+        }
+    }
+    return NotFound();
+}
+
+fun send(client, reply) {
+    var out = java.io.PrintStream(client.getOutputStream(), false, "UTF-8");
+    out.append("HTTP/1.1 " + reply.status + "\r\n"
+        + "Content-Type: " + reply.kind + "; charset=utf-8\r\nConnection: close\r\n");
+    if (reply.location != "") {
+        out.append("Location: " + reply.location + "\r\n");
+    }
+    out.append("\r\n" + reply.body);
+    out.flush();
+}
+
+fun handle(client, urlpatterns) {
+    defer client.close();
+    client.setSoTimeout(3000);
+    var reader = java.io.BufferedReader(java.io.InputStreamReader(client.getInputStream(), "UTF-8"));
+    var request = readRequest(reader);
+    if (request == null) {
+        return;
+    }
+    print request.method + " " + request.path;
+    try {
+        send(client, dispatch(urlpatterns, request));
+    } catch (error) {
+        print "Server error: " + str(error);
+        send(client, response("500 Internal Server Error", "text/html", "<h1>500</h1>", ""));
+    }
+}
+
+// Listens on this computer only.
+fun runserver(urlpatterns, port) {
+    var server = java.net.ServerSocket(port, 50, java.net.InetAddress.getByName("127.0.0.1"));
+    print "Serving on http://localhost:" + show(port);
+    while (true) {
+        var client = server.accept();
+        try {
+            handle(client, urlpatterns);
+        } catch (error) {
+            print "Request failed: " + str(error);
+        }
+    }
+}
