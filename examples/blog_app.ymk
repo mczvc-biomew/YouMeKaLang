@@ -1,0 +1,185 @@
+// Blog on the Django-style framework. Open http://localhost:8000
+// Posts and comments are saved in blog_data.txt.
+import modules.django;
+
+var FILE = "blog_data.txt";
+var posts = [];
+
+// ---------- Model ----------
+
+fun findPost(id) {
+    for (var i = 0; i < posts.length; i++) {
+        if (posts[i].id == id and !posts[i].deleted) {
+            return posts[i];
+        }
+    }
+    return null;
+}
+
+fun makePost(id, title, body, date) {
+    return { id: id, title: title, body: body, date: date, comments: [], deleted: false };
+}
+
+fun enc(text) {
+    return java.net.URLEncoder.encode(text, "UTF-8");
+}
+
+// One record per line, URL-encoded.
+fun save() {
+    var out = java.io.PrintWriter(FILE, "UTF-8");
+    defer out.close();
+    for (var i = 0; i < posts.length; i++) {
+        var p = posts[i];
+        if (!p.deleted) {
+            out.println("kind=post&id=" + p.id + "&title=" + enc(p.title) + "&body=" + enc(p.body) + "&date=" + p.date);
+            for (var c = 0; c < p.comments.length; c++) {
+                out.println("kind=comment&id=" + p.id + "&text=" + enc(p.comments[c]));
+            }
+        }
+    }
+}
+
+fun load() {
+    if (!java.io.File(FILE).exists()) {
+        return;
+    }
+    var reader = java.io.BufferedReader(java.io.InputStreamReader(java.io.FileInputStream(FILE), "UTF-8"));
+    defer reader.close();
+    var line = reader.readLine();
+    while (line != null) {
+        var row = django.parseForm(line);
+        if (row["kind"] == "post") {
+            posts.add(makePost(row["id"], row["title"], row["body"], row["date"]));
+        } else {
+            var owner = findPost(row["id"]);
+            if (owner != null) {
+                owner.comments.add(row["text"]);
+            }
+        }
+        line = reader.readLine();
+    }
+}
+
+fun nextId() {
+    var highest = 0;
+    for (var i = 0; i < posts.length; i++) {
+        var n = java.lang.Integer.parseInt(posts[i].id);
+        if (n > highest) {
+            highest = n;
+        }
+    }
+    return django.show(highest + 1);
+}
+
+// ---------- Templates ----------
+
+var LAYOUT = "<!doctype html><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+    + "<title>{{ title }}</title>"
+    + "<style>body{font:16px/1.5 system-ui;max-width:40rem;margin:2rem auto;padding:0 1rem}"
+    + "input,textarea{width:100%;box-sizing:border-box;margin:.3rem 0;font:inherit}"
+    + ".text{white-space:pre-wrap}small{color:gray}</style>"
+    + "<p><a href='/'>My Blog</a> | <a href='/new/'>New post</a></p><h1>{{ title }}</h1>{{ content|safe }}";
+
+var FORM = "<form method='post'>{{ csrf }}"
+    + "<input name='title' placeholder='Title' value='{{ title }}' required maxlength='120'>"
+    + "<textarea name='body' rows='10' required maxlength='2000'>{{ body }}</textarea>"
+    + "<button>Save</button></form>";
+
+fun page(title, content) {
+    return django.render(LAYOUT, { title: title, content: content });
+}
+
+fun part(template, context) {
+    var result = django.render(template, context);
+    return result.body;
+}
+
+// ---------- Views ----------
+
+fun home(request) {
+    var items = "";
+    // Newest first.
+    for (var i = posts.length - 1; i >= 0; i--) {
+        var p = posts[i];
+        if (!p.deleted) {
+            items = items + part("<h2><a href='/post/{{ id }}/'>{{ title }}</a></h2><small>{{ date }}</small>",
+                { id: p.id, title: p.title, date: p.date });
+        }
+    }
+    if (items == "") {
+        items = "<p>No posts yet.</p>";
+    }
+    return page("My Blog", items);
+}
+
+fun create(request) {
+    var title = django.field(request, "title");
+    var body = django.field(request, "body");
+    if (request.method == "POST" and title != "" and body != "") {
+        var id = nextId();
+        posts.add(makePost(id, title, body, java.time.LocalDate.now().toString()));
+        save();
+        return django.redirect("/post/" + id + "/");
+    }
+    return page("New post", part(FORM, { title: "", body: "" }));
+}
+
+fun detail(request) {
+    var p = findPost(request.args[0]);
+    if (p == null) {
+        return django.NotFound();
+    }
+    var comment = django.field(request, "comment");
+    if (request.method == "POST" and comment != "") {
+        p.comments.add(comment);
+        save();
+        return django.redirect("/post/" + p.id + "/");
+    }
+    var content = part("<small>{{ date }}</small><p class='text'>{{ body }}</p>"
+        + "<p><a href='/post/{{ id }}/edit/'>Edit</a></p>"
+        + "<form method='post' action='/post/{{ id }}/delete/'>{{ csrf }}<button>Delete post</button></form>"
+        + "<h2>Comments</h2>", { id: p.id, body: p.body, date: p.date });
+    for (var c = 0; c < p.comments.length; c++) {
+        content = content + part("<p class='text'>{{ text }}</p><hr>", { text: p.comments[c] });
+    }
+    content = content + part("<form method='post'>{{ csrf }}"
+        + "<textarea name='comment' required maxlength='500'></textarea><button>Add comment</button></form>", {});
+    return page(p.title, content);
+}
+
+fun edit(request) {
+    var p = findPost(request.args[0]);
+    if (p == null) {
+        return django.NotFound();
+    }
+    var title = django.field(request, "title");
+    var body = django.field(request, "body");
+    if (request.method == "POST" and title != "" and body != "") {
+        p.title = title;
+        p.body = body;
+        save();
+        return django.redirect("/post/" + p.id + "/");
+    }
+    return page("Edit post", part(FORM, { title: p.title, body: p.body }));
+}
+
+fun remove(request) {
+    var p = findPost(request.args[0]);
+    if (p != null and request.method == "POST") {
+        p.deleted = true;
+        save();
+    }
+    return django.redirect("/");
+}
+
+// ---------- URLs ----------
+
+load();
+
+django.runserver([
+    django.path("", home),
+    django.path("new/", create),
+    django.path("post/<int:id>/", detail),
+    django.path("post/<int:id>/edit/", edit),
+    django.path("post/<int:id>/delete/", remove)
+], 8000);
