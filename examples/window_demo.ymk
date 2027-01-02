@@ -1,0 +1,45 @@
+// Window + graphics modules together.
+// Arrows/WASD move, hold left mouse to drag, Escape quits.
+import modules.window;
+import modules.graphics;
+
+var WIDTH = 800;
+var HEIGHT = 600;
+
+fun main() {
+    if (!window.open(WIDTH, HEIGHT, "YouMeKa Window Demo")) {
+        return;
+    }
+    defer window.destroy();
+
+    graphics.init2D(WIDTH, HEIGHT);
+    window.fitViewport();
+
+    var x = WIDTH / 2;
+    var y = HEIGHT / 2;
+
+    while (window.isOpen()) {
+        window.poll();
+
+        if (window.keyPressed(window.KEY_ESCAPE)) {
+            window.close();
+        }
+
+        var step = 300 * window.deltaTime();
+        if (window.keyDown(window.KEY_LEFT) or window.keyDown(window.KEY_A)) { x = x - step; }
+        if (window.keyDown(window.KEY_RIGHT) or window.keyDown(window.KEY_D)) { x = x + step; }
+        if (window.keyDown(window.KEY_UP) or window.keyDown(window.KEY_W)) { y = y - step; }
+        if (window.keyDown(window.KEY_DOWN) or window.keyDown(window.KEY_S)) { y = y + step; }
+
+        if (window.mouseDown(window.MOUSE_LEFT)) {
+            x = window.mouseX();
+            y = window.mouseY();
+        }
+
+        graphics.clear(0.05, 0.07, 0.12, 1.0);
+        graphics.circle(x, y, 30, 0.3, 0.7, 1.0, 1.0, 40);
+        window.present();
+    }
+}
+
+main();

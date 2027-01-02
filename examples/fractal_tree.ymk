@@ -1,0 +1,53 @@
+// Animated fractal tree.
+// Mouse X: branch angle   Up/Down: depth   Escape: quit
+import modules.window;
+import modules.graphics;
+
+var WIDTH = 900;
+var HEIGHT = 700;
+var RAD = Math.PI / 180;
+
+// Each branch draws itself, then two smaller copies of itself.
+fun branch(x, y, length, angle, spread, depth, sway) {
+    if (depth == 0) {
+        return;
+    }
+    var x2 = x + Math.sin(angle * RAD) * length;
+    var y2 = y - Math.cos(angle * RAD) * length;
+
+    // Brown trunk fading to green tips.
+    var t = depth / 12;
+    graphics.line(x, y, x2, y2, 0.25 + 0.3 * t, 0.9 - 0.6 * t, 0.25, 1.0, 1 + t * 4);
+
+    branch(x2, y2, length * 0.74, angle - spread + sway, spread, depth - 1, sway);
+    branch(x2, y2, length * 0.74, angle + spread + sway, spread, depth - 1, sway);
+}
+
+fun main() {
+    if (!window.open(WIDTH, HEIGHT, "YouMeKa Fractal Tree")) {
+        return;
+    }
+    defer window.destroy();
+
+    graphics.init2D(WIDTH, HEIGHT);
+    window.fitViewport();
+
+    var depth = 9;
+
+    while (window.isOpen()) {
+        window.poll();
+
+        if (window.keyPressed(window.KEY_ESCAPE)) { window.close(); }
+        if (window.keyPressed(window.KEY_UP) and depth < 12) { depth = depth + 1; }
+        if (window.keyPressed(window.KEY_DOWN) and depth > 1) { depth = depth - 1; }
+
+        var spread = 10 + 50 * window.mouseX() / WIDTH;
+        var sway = Math.sin(window.time() * 1.5) * 2;
+
+        graphics.clear(0.04, 0.05, 0.1, 1.0);
+        branch(WIDTH / 2, HEIGHT - 30, 170, 0, spread, depth, sway);
+        window.present();
+    }
+}
+
+main();

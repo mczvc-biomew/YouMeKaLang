@@ -1,0 +1,282 @@
+// ============================================================
+// YouMeKa Window Module
+// Path: modules/window.ymk
+//
+// GLFW window, loop, keyboard and mouse helpers (LWJGL 3).
+// Manages one window at a time.
+//
+// Import:
+//   import modules.window;
+//
+//   if (window.open(800, 600, "Hello")) {
+//       while (window.isOpen()) {
+//           window.poll();
+//           if (window.keyPressed(window.KEY_ESCAPE)) { window.close(); }
+//           // draw here
+//           window.present();
+//       }
+//       window.destroy();
+//   }
+//
+// Requires LWJGL (lwjgl, lwjgl-glfw, lwjgl-opengl + natives).
+// On macOS, run Java with -XstartOnFirstThread.
+// ============================================================
+
+var GLFW = lwjgl.glfw.GLFW;
+var GLFWErrorCallback = lwjgl.glfw.GLFWErrorCallback;
+var GL = lwjgl.opengl.GL;
+var GL11 = lwjgl.opengl.GL11;
+
+// Common keys and mouse buttons. Any other GLFW.GLFW_KEY_* works too.
+var KEY_ESCAPE = GLFW.GLFW_KEY_ESCAPE;
+var KEY_SPACE = GLFW.GLFW_KEY_SPACE;
+var KEY_ENTER = GLFW.GLFW_KEY_ENTER;
+var KEY_LEFT = GLFW.GLFW_KEY_LEFT;
+var KEY_RIGHT = GLFW.GLFW_KEY_RIGHT;
+var KEY_UP = GLFW.GLFW_KEY_UP;
+var KEY_DOWN = GLFW.GLFW_KEY_DOWN;
+var KEY_W = GLFW.GLFW_KEY_W;
+var KEY_A = GLFW.GLFW_KEY_A;
+var KEY_S = GLFW.GLFW_KEY_S;
+var KEY_D = GLFW.GLFW_KEY_D;
+var MOUSE_LEFT = GLFW.GLFW_MOUSE_BUTTON_LEFT;
+var MOUSE_RIGHT = GLFW.GLFW_MOUSE_BUTTON_RIGHT;
+
+// Internal state.
+var win = 0;
+var active = false;
+var errorCallback = 0;
+var resizable = false;
+var vsync = true;
+var lastTime = 0;
+var delta = 0;
+var watched = [];   // keys seen by keyPressed
+var current = [];   // 1 if the key is down this frame
+var previous = [];  // 1 if it was down last frame
+// (0/1 because list elements cannot be assigned booleans)
+
+// ---------- Options (call before open) ----------
+
+fun setResizable(enabled) {
+    resizable = enabled;
+}
+
+// ---------- Lifecycle ----------
+
+// Returns true on success, false on failure.
+fun open(width, height, title) {
+    if (active) {
+        print "window: a window is already open.";
+        return false;
+    }
+
+    errorCallback = GLFWErrorCallback.createPrint(java.lang.System.err);
+    GLFW.glfwSetErrorCallback(errorCallback);
+
+    if (!GLFW.glfwInit()) {
+        print "window: GLFW initialization failed.";
+        freeCallback();
+        return false;
+    }
+
+    GLFW.glfwDefaultWindowHints();
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 2);
+    GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 1);
+    var hint = GLFW.GLFW_FALSE;
+    if (resizable) {
+        hint = GLFW.GLFW_TRUE;
+    }
+    GLFW.glfwWindowHint(GLFW.GLFW_RESIZABLE, hint);
+
+    win = GLFW.glfwCreateWindow(width, height, title, 0, 0);
+
+    // The handle is a Java Long, which never equals the number 0,
+    // so compare its text form.
+    if (str(win) == "0") {
+        print "window: could not create the window.";
+        GLFW.glfwTerminate();
+        freeCallback();
+        return false;
+    }
+
+    GLFW.glfwMakeContextCurrent(win);
+    setVSync(vsync);
+    GL.createCapabilities();
+
+    active = true;
+    watched = [];
+    current = [];
+    previous = [];
+    lastTime = GLFW.glfwGetTime();
+    delta = 0;
+    return true;
+}
+
+fun freeCallback() {
+    GLFW.glfwSetErrorCallback(null);
+    errorCallback.free();
+}
+
+fun isOpen() {
+    if (!active) {
+        return false;
+    }
+    return !GLFW.glfwWindowShouldClose(win);
+}
+
+// Call once at the start of every frame.
+fun poll() {
+    GLFW.glfwPollEvents();
+
+    var now = GLFW.glfwGetTime();
+    delta = now - lastTime;
+    lastTime = now;
+
+    for (var i = 0; i < watched.length; i++) {
+        previous[i] = current[i];
+        current[i] = keyState(watched[i]);
+    }
+}
+
+// Call once at the end of every frame.
+fun present() {
+    GLFW.glfwSwapBuffers(win);
+}
+
+// Asks the loop to stop. destroy() releases the resources.
+fun close() {
+    GLFW.glfwSetWindowShouldClose(win, true);
+}
+
+fun destroy() {
+    if (!active) {
+        return;
+    }
+    GLFW.glfwDestroyWindow(win);
+    GLFW.glfwTerminate();
+    freeCallback();
+    active = false;
+    win = 0;
+}
+
+// ---------- Window settings ----------
+
+fun handle() {
+    return win;
+}
+
+fun setTitle(title) {
+    GLFW.glfwSetWindowTitle(win, title);
+}
+
+fun setSize(width, height) {
+    GLFW.glfwSetWindowSize(win, width, height);
+}
+
+fun setPosition(x, y) {
+    GLFW.glfwSetWindowPos(win, x, y);
+}
+
+fun setVSync(enabled) {
+    vsync = enabled;
+    var interval = 0;
+    if (enabled) {
+        interval = 1;
+    }
+    GLFW.glfwSwapInterval(interval);
+}
+
+// ---------- Size ----------
+
+// GLFW writes sizes into Java int arrays.
+fun readSize(framebuffer) {
+    var Array = java.lang.reflect.Array;
+    var w = Array.newInstance(java.lang.Integer.TYPE, 1);
+    var h = Array.newInstance(java.lang.Integer.TYPE, 1);
+    if (framebuffer) {
+        GLFW.glfwGetFramebufferSize(win, w, h);
+    } else {
+        GLFW.glfwGetWindowSize(win, w, h);
+    }
+    return [Array.getInt(w, 0), Array.getInt(h, 0)];
+}
+
+fun width() {
+    var size = readSize(false);
+    return size[0];
+}
+
+fun height() {
+    var size = readSize(false);
+    return size[1];
+}
+
+// Matches the OpenGL viewport to the real pixel size (HiDPI, resizing).
+fun fitViewport() {
+    var size = readSize(true);
+    GL11.glViewport(0, 0, size[0], size[1]);
+}
+
+// ---------- Keyboard ----------
+
+// True while the key is held.
+fun keyDown(key) {
+    return GLFW.glfwGetKey(win, key) == GLFW.GLFW_PRESS;
+}
+
+fun keyState(key) {
+    if (keyDown(key)) {
+        return 1;
+    }
+    return 0;
+}
+
+// True only on the frame the key goes down.
+// A key is tracked from the first time you ask about it.
+fun keyPressed(key) {
+    for (var i = 0; i < watched.length; i++) {
+        if (watched[i] == key) {
+            return current[i] == 1 and previous[i] == 0;
+        }
+    }
+    var state = keyState(key);
+    watched.add(key);
+    current.add(state);
+    previous.add(0);
+    return state == 1;
+}
+
+// ---------- Mouse ----------
+
+fun readCursor() {
+    var Array = java.lang.reflect.Array;
+    var x = Array.newInstance(java.lang.Double.TYPE, 1);
+    var y = Array.newInstance(java.lang.Double.TYPE, 1);
+    GLFW.glfwGetCursorPos(win, x, y);
+    return [Array.getDouble(x, 0), Array.getDouble(y, 0)];
+}
+
+fun mouseX() {
+    var pos = readCursor();
+    return pos[0];
+}
+
+fun mouseY() {
+    var pos = readCursor();
+    return pos[1];
+}
+
+fun mouseDown(button) {
+    return GLFW.glfwGetMouseButton(win, button) == GLFW.GLFW_PRESS;
+}
+
+// ---------- Time ----------
+
+fun time() {
+    return GLFW.glfwGetTime();
+}
+
+// Seconds between the last two poll() calls.
+fun deltaTime() {
+    return delta;
+}

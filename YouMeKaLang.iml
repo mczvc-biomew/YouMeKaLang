@@ -37,5 +37,18 @@
         <SOURCES />
       </library>
     </orderEntry>
+    <orderEntry type="module-library">
+      <library>
+        <CLASSES>
+          <root url="file:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom" />
+        </CLASSES>
+        <JAVADOC />
+        <SOURCES>
+          <root url="file:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom" />
+        </SOURCES>
+        <jarDirectory url="file:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom" recursive="false" />
+        <jarDirectory url="file:///mnt/72e89eab-22e4-46b0-9741-ecf58654379f/gfx/Java/lwjgl-release-3.3.6-custom" recursive="false" type="SOURCES" />
+      </library>
+    </orderEntry>
   </component>
 </module>

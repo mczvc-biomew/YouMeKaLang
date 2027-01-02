@@ -1,0 +1,1047 @@
+// ============================================================
+// YOUMEKA POOL
+// Eight Ball Billiards
+//
+// YouMeKa Lang + LWJGL 3.3.6
+//
+// Mouse       : Aim
+// Left Click  : Shoot
+// Mouse Wheel : Adjust power
+// R           : Restart
+// ESC         : Exit
+// ============================================================
+
+var GLFW = lwjgl.glfw.GLFW;
+var GL = lwjgl.opengl.GL;
+var GL11 = lwjgl.opengl.GL11;
+
+var WIDTH = 1200;
+var HEIGHT = 760;
+
+var window = 0;
+
+var PI = 3.141592653589793;
+var TAU = 6.283185307179586;
+
+// ============================================================
+// TABLE CONFIGURATION
+// ============================================================
+
+var TABLE_X = 100.0;
+var TABLE_Y = 100.0;
+
+var TABLE_W = 1000.0;
+var TABLE_H = 560.0;
+
+var RAIL = 35.0;
+
+var BALL_RADIUS = 11.0;
+
+var MIN_X = TABLE_X + RAIL + BALL_RADIUS;
+var MAX_X = TABLE_X + TABLE_W - RAIL - BALL_RADIUS;
+
+var MIN_Y = TABLE_Y + RAIL + BALL_RADIUS;
+var MAX_Y = TABLE_Y + TABLE_H - RAIL - BALL_RADIUS;
+
+// ============================================================
+// BALL DATA
+// ============================================================
+
+var BALL_COUNT = 16;
+
+var ballX = new float[BALL_COUNT];
+var ballY = new float[BALL_COUNT];
+
+var ballVX = new float[BALL_COUNT];
+var ballVY = new float[BALL_COUNT];
+
+var ballActive = new int[BALL_COUNT];
+
+var ballNumber = new int[BALL_COUNT];
+
+var ballR = new float[BALL_COUNT];
+var ballG = new float[BALL_COUNT];
+var ballB = new float[BALL_COUNT];
+
+var ballMoving = false;
+
+// ============================================================
+// GAME STATE
+// ============================================================
+
+var cueX = 0.0;
+var cueY = 0.0;
+
+var aimX = 0.0;
+var aimY = 0.0;
+
+var power = 650.0;
+
+var charging = false;
+
+var pocketed = 0;
+
+var shotCount = 0;
+
+var gameOver = false;
+
+var message = "YOUR TURN";
+
+// ============================================================
+// RANDOM
+// ============================================================
+
+fun randomRange(a, b) {
+    return a + java.lang.Math.random() * (b - a);
+}
+
+// ============================================================
+// DRAWING HELPERS
+// ============================================================
+
+fun rectangle(x, y, w, h, r, g, b) {
+
+    GL11.glColor3f(r, g, b);
+
+    GL11.glBegin(GL11.GL_QUADS);
+
+    GL11.glVertex2f(x, y);
+    GL11.glVertex2f(x + w, y);
+    GL11.glVertex2f(x + w, y + h);
+    GL11.glVertex2f(x, y + h);
+
+    GL11.glEnd();
+}
+
+fun circle(x, y, radius, r, g, b) {
+
+    GL11.glColor3f(r, g, b);
+
+    GL11.glBegin(GL11.GL_TRIANGLE_FAN);
+
+    GL11.glVertex2f(x, y);
+
+    for (var i = 0; i <= 32; i++) {
+
+        var angle = i * TAU / 32.0;
+
+        GL11.glVertex2f(
+            x + java.lang.Math.cos(angle) * radius,
+            y + java.lang.Math.sin(angle) * radius
+        );
+    }
+
+    GL11.glEnd();
+}
+
+fun line(x1, y1, x2, y2, r, g, b, width) {
+
+    GL11.glLineWidth(width);
+
+    GL11.glColor3f(r, g, b);
+
+    GL11.glBegin(GL11.GL_LINES);
+
+    GL11.glVertex2f(x1, y1);
+    GL11.glVertex2f(x2, y2);
+
+    GL11.glEnd();
+}
+
+// ============================================================
+// BALL COLORS
+// ============================================================
+
+fun initializeBallColors() {
+
+    // Cue ball.
+    ballR[0] = 1.0;
+    ballG[0] = 1.0;
+    ballB[0] = 1.0;
+
+    // Solids.
+    ballR[1] = 1.0;
+    ballG[1] = 0.8;
+    ballB[1] = 0.0;
+
+    ballR[2] = 0.1;
+    ballG[2] = 0.3;
+    ballB[2] = 1.0;
+
+    ballR[3] = 1.0;
+    ballG[3] = 0.1;
+    ballB[3] = 0.1;
+
+    ballR[4] = 0.5;
+    ballG[4] = 0.1;
+    ballB[4] = 0.7;
+
+    ballR[5] = 1.0;
+    ballG[5] = 0.4;
+    ballB[5] = 0.0;
+
+    ballR[6] = 0.1;
+    ballG[6] = 0.7;
+    ballB[6] = 0.3;
+
+    ballR[7] = 0.5;
+    ballG[7] = 0.1;
+    ballB[7] = 0.1;
+
+    // Eight ball.
+    ballR[8] = 0.02;
+    ballG[8] = 0.02;
+    ballB[8] = 0.02;
+
+    // Stripes.
+    ballR[9] = 1.0;
+    ballG[9] = 0.8;
+    ballB[9] = 0.0;
+
+    ballR[10] = 0.1;
+    ballG[10] = 0.3;
+    ballB[10] = 1.0;
+
+    ballR[11] = 1.0;
+    ballG[11] = 0.1;
+    ballB[11] = 0.1;
+
+    ballR[12] = 0.5;
+    ballG[12] = 0.1;
+    ballB[12] = 0.7;
+
+    ballR[13] = 1.0;
+    ballG[13] = 0.4;
+    ballB[13] = 0.0;
+
+    ballR[14] = 0.1;
+    ballG[14] = 0.7;
+    ballB[14] = 0.3;
+
+    ballR[15] = 0.5;
+    ballG[15] = 0.1;
+    ballB[15] = 0.1;
+}
+
+// ============================================================
+// RESET GAME
+// ============================================================
+
+fun resetGame() {
+
+    for (var i = 0; i < BALL_COUNT; i++) {
+
+        ballActive[i] = 1;
+
+        ballVX[i] = 0.0;
+        ballVY[i] = 0.0;
+
+        ballNumber[i] = i;
+    }
+
+    cueX = TABLE_X + 270.0;
+    cueY = TABLE_Y + TABLE_H / 2.0;
+
+    ballX[0] = cueX;
+    ballY[0] = cueY;
+
+    // Triangle rack.
+    var startX = TABLE_X + 720.0;
+    var startY = TABLE_Y + TABLE_H / 2.0;
+
+    var index = 1;
+
+    for (var row = 0; row < 5; row++) {
+
+        for (var col = 0; col <= row; col++) {
+
+            if (index < BALL_COUNT) {
+
+                ballX[index] =
+                    startX + row * 23.0;
+
+                ballY[index] =
+                    startY + (col - row / 2.0) * 24.0;
+
+                index = index + 1;
+            }
+        }
+    }
+
+    pocketed = 0;
+    shotCount = 0;
+
+    power = 650.0;
+
+    gameOver = false;
+
+    message = "YOUR TURN";
+}
+
+// ============================================================
+// POCKET DETECTION
+// ============================================================
+
+fun checkPocket(x, y) {
+
+    var pocketSize = 25.0;
+
+    var p0 = TABLE_X + RAIL;
+    var p1 = TABLE_X + TABLE_W / 2.0;
+    var p2 = TABLE_X + TABLE_W - RAIL;
+
+    var q0 = TABLE_Y + RAIL;
+    var q1 = TABLE_Y + TABLE_H - RAIL;
+
+    var dx = x - p0;
+    var dy = y - q0;
+
+    if (dx * dx + dy * dy < pocketSize * pocketSize) {
+        return true;
+    }
+
+    dx = x - p1;
+    dy = y - q0;
+
+    if (dx * dx + dy * dy < pocketSize * pocketSize) {
+        return true;
+    }
+
+    dx = x - p2;
+    dy = y - q0;
+
+    if (dx * dx + dy * dy < pocketSize * pocketSize) {
+        return true;
+    }
+
+    dx = x - p0;
+    dy = y - q1;
+
+    if (dx * dx + dy * dy < pocketSize * pocketSize) {
+        return true;
+    }
+
+    dx = x - p1;
+    dy = y - q1;
+
+    if (dx * dx + dy * dy < pocketSize * pocketSize) {
+        return true;
+    }
+
+    dx = x - p2;
+    dy = y - q1;
+
+    if (dx * dx + dy * dy < pocketSize * pocketSize) {
+        return true;
+    }
+
+    return false;
+}
+
+// ============================================================
+// BALL COLLISION
+// ============================================================
+
+fun resolveBallCollision(a, b) {
+
+    if (ballActive[a] == 0 or ballActive[b] == 0) {
+        return;
+    }
+
+    var dx = ballX[b] - ballX[a];
+    var dy = ballY[b] - ballY[a];
+
+    var distanceSquared = dx * dx + dy * dy;
+
+    var diameter = BALL_RADIUS * 2.0;
+
+    if (distanceSquared >= diameter * diameter) {
+        return;
+    }
+
+    if (distanceSquared < 0.0001) {
+        return;
+    }
+
+    var distance = java.lang.Math.sqrt(distanceSquared);
+
+    var nx = dx / distance;
+    var ny = dy / distance;
+
+    // Separate overlapping balls.
+    var overlap = diameter - distance;
+
+    ballX[a] = ballX[a] - nx * overlap * 0.5;
+    ballY[a] = ballY[a] - ny * overlap * 0.5;
+
+    ballX[b] = ballX[b] + nx * overlap * 0.5;
+    ballY[b] = ballY[b] + ny * overlap * 0.5;
+
+    // Relative velocity.
+    var relativeX = ballVX[b] - ballVX[a];
+    var relativeY = ballVY[b] - ballVY[a];
+
+    var velocityAlongNormal =
+        relativeX * nx + relativeY * ny;
+
+    if (velocityAlongNormal > 0.0) {
+        return;
+    }
+
+    // Equal mass elastic collision.
+    var impulse = -velocityAlongNormal;
+
+    ballVX[a] = ballVX[a] - impulse * nx;
+    ballVY[a] = ballVY[a] - impulse * ny;
+
+    ballVX[b] = ballVX[b] + impulse * nx;
+    ballVY[b] = ballVY[b] + impulse * ny;
+}
+
+// ============================================================
+// PHYSICS
+// ============================================================
+
+fun updatePhysics(dt) {
+
+    var friction = 0.975;
+
+    ballMoving = false;
+
+    // Move balls.
+    for (var i = 0; i < BALL_COUNT; i++) {
+
+        if (ballActive[i] == 1) {
+
+            ballX[i] = ballX[i] + ballVX[i] * dt;
+            ballY[i] = ballY[i] + ballVY[i] * dt;
+
+            ballVX[i] = ballVX[i] * friction;
+            ballVY[i] = ballVY[i] * friction;
+
+            if (
+                ballVX[i] * ballVX[i] +
+                ballVY[i] * ballVY[i] < 1.0
+            ) {
+
+                ballVX[i] = 0.0;
+                ballVY[i] = 0.0;
+            }
+
+            if (
+                checkPocket(
+                    ballX[i],
+                    ballY[i]
+                )
+            ) {
+
+                if (i == 0) {
+
+                    // Cue ball scratch.
+                    ballActive[i] = 0;
+
+                    message = "SCRATCH!";
+                }
+                else {
+
+                    ballActive[i] = 0;
+
+                    pocketed = pocketed + 1;
+
+                    if (i == 8) {
+
+                        gameOver = true;
+
+                        message = "EIGHT BALL POCKETED!";
+                    }
+                }
+            }
+
+            if (ballActive[i] == 1) {
+
+                // Cushion collision.
+                if (ballX[i] < MIN_X) {
+
+                    ballX[i] = MIN_X;
+
+                    ballVX[i] = -ballVX[i] * 0.85;
+                }
+
+                if (ballX[i] > MAX_X) {
+
+                    ballX[i] = MAX_X;
+
+                    ballVX[i] = -ballVX[i] * 0.85;
+                }
+
+                if (ballY[i] < MIN_Y) {
+
+                    ballY[i] = MIN_Y;
+
+                    ballVY[i] = -ballVY[i] * 0.85;
+                }
+
+                if (ballY[i] > MAX_Y) {
+
+                    ballY[i] = MAX_Y;
+
+                    ballVY[i] = -ballVY[i] * 0.85;
+                }
+            }
+
+            if (
+                ballVX[i] != 0.0 or
+                ballVY[i] != 0.0
+            ) {
+                ballMoving = true;
+            }
+        }
+    }
+
+    // Ball-to-ball collisions.
+    for (var a = 0; a < BALL_COUNT; a++) {
+
+        for (var b = a + 1; b < BALL_COUNT; b++) {
+
+            resolveBallCollision(a, b);
+        }
+    }
+}
+
+// ============================================================
+// AIMING
+// ============================================================
+
+fun shoot(mouseX, mouseY) {
+
+    if (ballMoving or gameOver) {
+        return;
+    }
+
+    if (ballActive[0] == 0) {
+
+        // Return cue ball to table after scratch.
+        ballActive[0] = 1;
+
+        ballX[0] = TABLE_X + 270.0;
+        ballY[0] = TABLE_Y + TABLE_H / 2.0;
+
+        ballVX[0] = 0.0;
+        ballVY[0] = 0.0;
+
+        message = "BALL IN HAND";
+
+        return;
+    }
+
+    var dx = mouseX - ballX[0];
+    var dy = mouseY - ballY[0];
+
+    var distance = java.lang.Math.sqrt(
+        dx * dx + dy * dy
+    );
+
+    if (distance < 1.0) {
+        return;
+    }
+
+    ballVX[0] = dx / distance * power;
+    ballVY[0] = dy / distance * power;
+
+    shotCount = shotCount + 1;
+
+    message = "SHOT " + shotCount;
+}
+
+// ============================================================
+// TABLE
+// ============================================================
+
+fun drawTable() {
+
+    // Outer wooden frame.
+    rectangle(
+        TABLE_X - 30.0,
+        TABLE_Y - 30.0,
+        TABLE_W + 60.0,
+        TABLE_H + 60.0,
+        0.22,
+        0.10,
+        0.045
+    );
+
+    // Inner rail.
+    rectangle(
+        TABLE_X,
+        TABLE_Y,
+        TABLE_W,
+        TABLE_H,
+        0.12,
+        0.27,
+        0.14
+    );
+
+    // Green felt.
+    rectangle(
+        TABLE_X + RAIL,
+        TABLE_Y + RAIL,
+        TABLE_W - RAIL * 2.0,
+        TABLE_H - RAIL * 2.0,
+        0.035,
+        0.34,
+        0.19
+    );
+
+    // Table markings.
+    line(
+        TABLE_X + 300.0,
+        TABLE_Y + RAIL,
+        TABLE_X + 300.0,
+        TABLE_Y + TABLE_H - RAIL,
+        0.7,
+        0.85,
+        0.72,
+        1.0
+    );
+
+    circle(
+        TABLE_X + 300.0,
+        TABLE_Y + TABLE_H / 2.0,
+        3.0,
+        0.9,
+        0.9,
+        0.9
+    );
+
+    // Six pockets.
+    circle(
+        TABLE_X + RAIL,
+        TABLE_Y + RAIL,
+        23.0,
+        0.005,
+        0.005,
+        0.008
+    );
+
+    circle(
+        TABLE_X + TABLE_W / 2.0,
+        TABLE_Y + RAIL,
+        23.0,
+        0.005,
+        0.005,
+        0.008
+    );
+
+    circle(
+        TABLE_X + TABLE_W - RAIL,
+        TABLE_Y + RAIL,
+        23.0,
+        0.005,
+        0.005,
+        0.008
+    );
+
+    circle(
+        TABLE_X + RAIL,
+        TABLE_Y + TABLE_H - RAIL,
+        23.0,
+        0.005,
+        0.005,
+        0.008
+    );
+
+    circle(
+        TABLE_X + TABLE_W / 2.0,
+        TABLE_Y + TABLE_H - RAIL,
+        23.0,
+        0.005,
+        0.005,
+        0.008
+    );
+
+    circle(
+        TABLE_X + TABLE_W - RAIL,
+        TABLE_Y + TABLE_H - RAIL,
+        23.0,
+        0.005,
+        0.005,
+        0.008
+    );
+}
+
+// ============================================================
+// BALL DRAWING
+// ============================================================
+
+fun drawBall(index) {
+
+    if (ballActive[index] == 0) {
+        return;
+    }
+
+    var x = ballX[index];
+    var y = ballY[index];
+
+    var r = ballR[index];
+    var g = ballG[index];
+    var b = ballB[index];
+
+    // Shadow.
+    circle(
+        x + 3.0,
+        y + 4.0,
+        BALL_RADIUS,
+        0.01,
+        0.01,
+        0.01
+    );
+
+    // Ball.
+    circle(
+        x,
+        y,
+        BALL_RADIUS,
+        r,
+        g,
+        b
+    );
+
+    // Stripe for numbered striped balls.
+    if (index >= 9) {
+
+        circle(
+            x,
+            y,
+            BALL_RADIUS * 0.55,
+            0.95,
+            0.95,
+            0.95
+        );
+
+        circle(
+            x,
+            y,
+            BALL_RADIUS * 0.35,
+            r,
+            g,
+            b
+        );
+    }
+
+    // Highlight.
+    circle(
+        x - 3.0,
+        y - 4.0,
+        2.5,
+        1.0,
+        1.0,
+        1.0
+    );
+}
+
+// ============================================================
+// CUE
+// ============================================================
+
+fun drawCue(mouseX, mouseY) {
+
+    if (ballMoving or gameOver) {
+        return;
+    }
+
+    if (ballActive[0] == 0) {
+        return;
+    }
+
+    var dx = mouseX - ballX[0];
+    var dy = mouseY - ballY[0];
+
+    var distance = java.lang.Math.sqrt(
+        dx * dx + dy * dy
+    );
+
+    if (distance < 1.0) {
+        return;
+    }
+
+    var nx = dx / distance;
+    var ny = dy / distance;
+
+    var startX = ballX[0] - nx * 18.0;
+    var startY = ballY[0] - ny * 18.0;
+
+    var endX = ballX[0] - nx * 120.0;
+    var endY = ballY[0] - ny * 120.0;
+
+    line(
+        startX,
+        startY,
+        endX,
+        endY,
+        0.85,
+        0.65,
+        0.35,
+        5.0
+    );
+
+    // Aim indicator.
+    line(
+        ballX[0],
+        ballY[0],
+        ballX[0] + nx * 160.0,
+        ballY[0] + ny * 160.0,
+        0.95,
+        0.95,
+        0.8,
+        1.0
+    );
+}
+
+// ============================================================
+// GAME RENDER
+// ============================================================
+
+fun renderGame(mouseX, mouseY) {
+
+    GL11.glClear(
+        GL11.GL_COLOR_BUFFER_BIT
+    );
+
+    GL11.glLoadIdentity();
+
+    drawTable();
+
+    drawCue(
+        mouseX,
+        mouseY
+    );
+
+    for (var i = 0; i < BALL_COUNT; i++) {
+        drawBall(i);
+    }
+
+    // Power indicator.
+    rectangle(
+        100.0,
+        25.0,
+        300.0,
+        12.0,
+        0.12,
+        0.12,
+        0.12
+    );
+
+    rectangle(
+        100.0,
+        25.0,
+        power / 1000.0 * 300.0,
+        12.0,
+        0.95,
+        0.65,
+        0.15
+    );
+}
+
+// ============================================================
+// MAIN
+// ============================================================
+
+fun main() {
+
+    print "Starting YouMeKa Pool...";
+
+    initializeBallColors();
+
+    if (!GLFW.glfwInit()) {
+
+        print "GLFW initialization failed.";
+
+        return;
+    }
+
+    GLFW.glfwWindowHint(
+        GLFW.GLFW_CONTEXT_VERSION_MAJOR,
+        2
+    );
+
+    GLFW.glfwWindowHint(
+        GLFW.GLFW_CONTEXT_VERSION_MINOR,
+        1
+    );
+
+    GLFW.glfwWindowHint(
+        GLFW.GLFW_RESIZABLE,
+        GLFW.GLFW_FALSE
+    );
+
+    window = GLFW.glfwCreateWindow(
+        WIDTH,
+        HEIGHT,
+        "YouMeKa Pool - Eight Ball",
+        0,
+        0
+    );
+
+    if (window == 0) {
+
+        print "Window creation failed.";
+
+        GLFW.glfwTerminate();
+
+        return;
+    }
+
+    GLFW.glfwMakeContextCurrent(window);
+
+    GLFW.glfwSwapInterval(1);
+
+    GL.createCapabilities();
+
+    GL11.glViewport(
+        0,
+        0,
+        WIDTH,
+        HEIGHT
+    );
+
+    GL11.glMatrixMode(
+        GL11.GL_PROJECTION
+    );
+
+    GL11.glLoadIdentity();
+
+    GL11.glOrtho(
+        0,
+        WIDTH,
+        HEIGHT,
+        0,
+        -1,
+        1
+    );
+
+    GL11.glMatrixMode(
+        GL11.GL_MODELVIEW
+    );
+
+    GL11.glLoadIdentity();
+
+    GL11.glDisable(
+        GL11.GL_DEPTH_TEST
+    );
+
+    GL11.glEnable(
+        GL11.GL_BLEND
+    );
+
+    GL11.glBlendFunc(
+        GL11.GL_SRC_ALPHA,
+        GL11.GL_ONE_MINUS_SRC_ALPHA
+    );
+
+    resetGame();
+
+    var lastTime = GLFW.glfwGetTime();
+
+    while (!GLFW.glfwWindowShouldClose(window)) {
+
+        var now = GLFW.glfwGetTime();
+
+        var dt = now - lastTime;
+
+        lastTime = now;
+
+        if (dt > 0.025) {
+            dt = 0.025;
+        }
+
+        GLFW.glfwPollEvents();
+
+        // Mouse position.
+        var mouseXBuffer = org.lwjgl.system.MemoryUtil.memAllocDouble(1);
+        var mouseYBuffer = org.lwjgl.system.MemoryUtil.memAllocDouble(1);
+
+        GLFW.glfwGetCursorPos(
+            window,
+            mouseXBuffer,
+            mouseYBuffer
+        );
+
+        var mouseX = mouseXBuffer.get(0);
+        var mouseY = mouseYBuffer.get(0);
+
+        org.lwjgl.system.MemoryUtil.memFree(mouseXBuffer);
+        org.lwjgl.system.MemoryUtil.memFree(mouseYBuffer);
+
+        // Restart.
+        if (
+            GLFW.glfwGetKey(
+                window,
+                GLFW.GLFW_KEY_R
+            ) == GLFW.GLFW_PRESS
+        ) {
+            resetGame();
+        }
+
+        // Shoot.
+        if (
+            GLFW.glfwGetMouseButton(
+                window,
+                GLFW.GLFW_MOUSE_BUTTON_LEFT
+            ) == GLFW.GLFW_PRESS
+        ) {
+
+            shoot(
+                mouseX,
+                mouseY
+            );
+        }
+
+        // Power adjustment.
+        if (
+            GLFW.glfwGetKey(
+                window,
+                GLFW.GLFW_KEY_UP
+            ) == GLFW.GLFW_PRESS
+        ) {
+            power = power + 8.0;
+        }
+
+        if (
+            GLFW.glfwGetKey(
+                window,
+                GLFW.GLFW_KEY_DOWN
+            ) == GLFW.GLFW_PRESS
+        ) {
+            power = power - 8.0;
+        }
+
+        if (power < 100.0) {
+            power = 100.0;
+        }
+
+        if (power > 1000.0) {
+            power = 1000.0;
+        }
+
+        // Physics substeps.
+        if (!gameOver) {
+
+            updatePhysics(dt);
+        }
+
+        renderGame(
+            mouseX,
+            mouseY
+        );
+
+        GLFW.glfwSwapBuffers(window);
+    }
+
+    GLFW.glfwDestroyWindow(window);
+
+    GLFW.glfwTerminate();
+
+    print "YouMeKa Pool closed.";
+}
+
+main();

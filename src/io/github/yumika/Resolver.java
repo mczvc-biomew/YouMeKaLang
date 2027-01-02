@@ -227,8 +227,13 @@ class Resolver implements Expr.Visitor<Void>, Stmt.Visitor<Void> {
     if (stmt.path.lexeme.startsWith("java.")) {
       return null;
     }
-    declare(stmt.alias);
-    define(stmt.alias);
+    Token binding = stmt.alias != null ? stmt.alias
+        : (stmt.pathParts.size() > 1
+            ? stmt.pathParts.get(stmt.pathParts.size() - 1) : null);
+    if (binding != null) {
+      declare(binding);
+      define(binding);
+    }
 
     return null;
   }
